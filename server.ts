@@ -31,34 +31,6 @@ for (const dir of [CHARACTERS_DIR, SCENES_DIR, AUDIO_DIR, PROJECTS_DIR, RENDERS_
   fs.mkdirSync(dir, { recursive: true });
 }
 
-app.use(express.json({ limit: "25mb" }));
-app.use(express.urlencoded({ extended: true, limit: "25mb" }));
-
-// Private single-owner access gate. Protects the app shell, static assets, and every API route.
-const nocturnePassword = process.env.NOCTURNE_ACCESS_PASSWORD?.trim();
-app.use((req: Request, res: Response, next) => {
-  if (!nocturnePassword) {
-    res.status(503).type("text").send("Nocturne is locked until NOCTURNE_ACCESS_PASSWORD is configured.");
-    return;
-  }
-  const header = req.headers.authorization || "";
-  const encoded = header.startsWith("Basic ") ? header.slice(6) : "";
-  let supplied = "";
-  try {
-    supplied = Buffer.from(encoded, "base64").toString("utf8").split(":").slice(1).join(":");
-  } catch {
-    supplied = "";
-  }
-  const expected = Buffer.from(nocturnePassword);
-  const actual = Buffer.from(supplied);
-  const valid = actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
-  if (!valid) {
-    res.setHeader("WWW-Authenticate", 'Basic realm="Nocturne Studio", charset="UTF-8"');
-    res.status(401).type("text").send("Sign in to your private Nocturne Studio.");
-    return;
-  }
-  next();
-});
 
 // Serve generated & uploaded assets immediately from public/
 app.use(express.static(PUBLIC_DIR));
