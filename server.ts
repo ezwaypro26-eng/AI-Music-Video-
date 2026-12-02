@@ -1427,11 +1427,29 @@ app.post("/api/projects/:id/split-lyrics", async (req: Request, res: Response) =
     const sectionStartSec = Math.max(0, Number(req.body?.sectionStartSec) || 0);
     const sectionEndSec = Number(req.body?.sectionEndSec) || 0;
 
-    let whisperSegments: Array<{ orderIndex: number; startSec: number; endSec: number; text: string }> = [];
+    type TimedWord = { text: string; startSec: number; endSec: number };
+    let whisperSegments: Array<{ orderIndex: number; startSec: number; endSec: number; text: string; words?: TimedWord[] }> = [];
     try {
       const parsedJson = JSON.parse(project.lyricsJson || "[]");
       if (Array.isArray(parsedJson)) {
-        whisperSegments = parsedJson.filter((item) => item && typeof item.text === "string" && item.text.trim().length > 0);
+        whisperSegments = parsedJson
+          .filter((item) => item && typeof item.text === "string" && item.text.trim().length > 0)
+          .map((item) => ({
+            orderIndex: Number(item.orderIndex) || 0,
+            startSec: Number(item.startSec) || 0,
+            endSec: Number(item.endSec) || 0,
+            text: String(item.text).trim(),
+            words: Array.isArray(item.words)
+              ? item.words.map((word: any) => ({
+                  text: String(word.text || "").trim(),
+                  startSec: Number(word.startSec ?? word.start ?? 0),
+                  endSec: Number(word.endSec ?? word.end ?? 0),
+                })).filter((word: TimedWord) =>
+                  word.text.length > 0 && Number.isFinite(word.startSec) &&
+                  Number.isFinite(word.endSec) && word.endSec > word.startSec
+                )
+              : [],
+          }));
       }
     } catch {
       whisperSegments = [];
@@ -1474,11 +1492,11 @@ app.post("/api/projects/:id/split-lyrics", async (req: Request, res: Response) =
     if (useAiDirector && geminiKey) {
       try {
         const ai = new GoogleGenAI({ apiKey: geminiKey });
-        const prompt = `You are a music video director. Break these lyrics into ${Math.min(lines.length, 16)} visual scenes.
+        const prompt = `You are an expert music video director. Study the COMPLETE lyric sequence below and develop a visually coherent storyboard with up to 16 scenes. You may combine multiple lyric lines into one scene when that creates a stronger visual idea. Do not omit later verses, hooks, bridges, or outros. The scene concepts, visual metaphors, emotional progression, shot choices, and transitions are your creative decisions; do not let timestamp boundaries dictate the story.
 Artist: ${artistPrefix}
 Concept: ${project.concept || "Moody nocturnal music video"}
-Lyrics lines:
-${lines.slice(0, 16).map((l, i) => `${i + 1}. ${l}`).join("\n")}
+Lyrics lines (complete song sequence):
+${lines.map((l, i) => `${i + 1}. ${l}`).join("\n")}
 
 Return a JSON array where each element has:
 - lyricSegment (string)
@@ -1540,13 +1558,62 @@ LIP-SYNC GATING IS STRICT and applies in every video mode, including Performance
     let cursor = scopeMode === "section" ? sectionStartSec : 0;
     const lyricsTimeline: Array<{ orderIndex: number; startSec: number; endSec: number; text: string }> = [];
 
+    // The imported audio's Whisper word timings are the one canonical timing pass.
+    // The director creates scenes independently; only after the creative breakdown
+    // do we map those scenes, in sequence, onto the existing timed words. This
+    // avoids a second transcription and avoids assuming scene N == phrase N.
+    const canonicalTimedWords: TimedWord[] = useWhisperTimestamps
+      ? filteredWhisperSegments.flatMap((segment) => segment.words || [])
+          .sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec)
+      : [];
+    const sceneWordWeights = draftedScenes.map((scene) =>
+      Math.max(1, String(scene.lyricSegment || "").trim().split(/\s+/).filter(Boolean).length)
+    );
+    const totalSceneWeight = sceneWordWeights.reduce((sum, weight) => sum + weight, 0);
+    let assignedWordCount = 0;
+    let assignedSegmentCount = 0;
+
     for (let i = 0; i < draftedScenes.length; i++) {
       const item = draftedScenes[i];
-      const matchedWhisper = useWhisperTimestamps ? filteredWhisperSegments[i] : undefined;
-      const startSec = matchedWhisper ? Number(matchedWhisper.startSec) : Number(cursor.toFixed(1));
-      const endSec = matchedWhisper
-        ? Number(matchedWhisper.endSec)
-        : Number((cursor + item.durationSec).toFixed(1));
+      let startSec: number;
+      let endSec: number;
+
+      if (useWhisperTimestamps && canonicalTimedWords.length > 0) {
+        const startWordIndex = assignedWordCount;
+        const remainingWords = canonicalTimedWords.length - startWordIndex;
+        const remainingScenes = draftedScenes.length - i;
+        const proposedCount = i === draftedScenes.length - 1
+          ? remainingWords
+          : Math.max(1, Math.round(canonicalTimedWords.length * sceneWordWeights[i] / totalSceneWeight));
+        const wordCount = Math.min(remainingWords - Math.max(0, remainingScenes - 1), proposedCount);
+        const endWordIndex = Math.min(canonicalTimedWords.length - 1, startWordIndex + Math.max(1, wordCount) - 1);
+        const firstWord = canonicalTimedWords[Math.min(startWordIndex, canonicalTimedWords.length - 1)];
+        const lastWord = canonicalTimedWords[endWordIndex];
+        startSec = firstWord.startSec;
+        endSec = Math.max(startSec + 0.1, lastWord.endSec);
+        assignedWordCount = endWordIndex + 1;
+      } else if (useWhisperTimestamps && filteredWhisperSegments.length > 0) {
+        // Legacy phrase-only records have no word timings. Group their existing
+        // intervals proportionally across director scenes without re-running ASR.
+        const remaining = filteredWhisperSegments.length - assignedSegmentCount;
+        const remainingScenes = draftedScenes.length - i;
+        const proposed = i === draftedScenes.length - 1
+          ? remaining
+          : Math.max(1, Math.round(filteredWhisperSegments.length * sceneWordWeights[i] / totalSceneWeight));
+        const count = Math.min(remaining - Math.max(0, remainingScenes - 1), proposed);
+        const first = filteredWhisperSegments[assignedSegmentCount];
+        const last = filteredWhisperSegments[Math.min(filteredWhisperSegments.length - 1, assignedSegmentCount + Math.max(1, count) - 1)];
+        startSec = Number(first.startSec);
+        endSec = Math.max(startSec + 0.1, Number(last.endSec));
+        assignedSegmentCount += Math.max(1, count);
+      } else {
+        startSec = Number(cursor.toFixed(1));
+        endSec = Number((cursor + item.durationSec).toFixed(1));
+      }
+      if (scopeMode === "section" && sectionEndSec > sectionStartSec) {
+        startSec = Math.max(sectionStartSec, startSec);
+        endSec = Math.min(sectionEndSec, Math.max(startSec + 0.1, endSec));
+      }
       cursor = endSec;
 
       lyricsTimeline.push({
