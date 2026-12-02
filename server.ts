@@ -2561,7 +2561,7 @@ app.post("/api/projects/:id/render", async (req: Request, res: Response) => {
       return;
     }
     if (!getModalLipsyncConfig() && readyScenes.some((scene) => scene.shotType === "lipsync")) {
-      res.status(400).json({ error: "Modal MuseTalk is not connected. Add MODAL_LIPSYNC_URL and MODAL_LIPSYNC_API_TOKEN in Render." });
+      res.status(400).json({ error: "LTX-2.5 A2Vid is not connected. Add MODAL_LTX_A2V_URL and MODAL_LTX_A2V_API_TOKEN in Render." });
       return;
     }
 
