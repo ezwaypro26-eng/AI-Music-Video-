@@ -2381,7 +2381,7 @@ app.post("/api/scenes/:id/generate-image", async (req: Request, res: Response) =
       legacyArtist: scene.project.character,
     });
 
-    const generatedImageAbsPath = path.resolve(PUBLIC_DIR, String(imagePath).replace(/^\\/+/, ""));
+    const generatedImageAbsPath = path.resolve(PUBLIC_DIR, String(imagePath).replace(/^\/+/, ""));
     if (!generatedImageAbsPath.startsWith(path.resolve(PUBLIC_DIR) + path.sep)) {
       throw new Error("Generated keyframe path is outside the public media directory.");
     }
@@ -2750,8 +2750,8 @@ async function runRenderPipeline(
 function getLocalKeyframeAbsolutePath(imagePath: string | null | undefined): string | null {
   if (!imagePath) return null;
   const normalized = String(imagePath).trim();
-  if (/^https?:\\/\\//i.test(normalized)) return null;
-  const relativePath = normalized.replace(/^\\/+/, "").replace(/\\\\/g, "/");
+  if (/^https?:\/\//i.test(normalized)) return null;
+  const relativePath = normalized.replace(/^\/+/, "").replace(/\\/g, "/");
   if (!relativePath || relativePath.split("/").includes("..")) return null;
   const absolutePath = path.resolve(PUBLIC_DIR, relativePath);
   return absolutePath.startsWith(path.resolve(PUBLIC_DIR) + path.sep) ? absolutePath : null;
