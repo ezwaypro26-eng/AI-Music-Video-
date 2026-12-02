@@ -34,6 +34,6 @@ jobs:
         run: |
           python - <<'PY'
           import modal
-          app = modal.Function.from_name("ai-music-creater-ltx-a2vid", "web_app")
+          app = modal.Function.from_name("ai-music-creater-ltx-a2vid-v2", "web_app")
           print("MODAL_LTX_A2V_URL=" + str(app.get_web_url()))
           PY
