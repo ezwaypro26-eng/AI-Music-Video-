@@ -35,6 +35,17 @@ for (const dir of [CHARACTERS_DIR, SCENES_DIR, AUDIO_DIR, PROJECTS_DIR, RENDERS_
 
 // Serve generated & uploaded assets immediately from public/
 app.use(express.static(PUBLIC_DIR));
+app.use(async (req: Request, res: Response, next) => {
+  if (req.method !== "GET" && req.method !== "HEAD") return next();
+  let requestedPath: string;
+  try { requestedPath = decodeURIComponent(req.path).replace(/^\\/+/, ""); } catch { return res.status(400).send("Invalid media path."); }
+  const allowed = ["projects/", "scenes/", "uploads/audio/", "renders/", "characters/"];
+  if (!allowed.some((prefix) => requestedPath.startsWith(prefix)) || requestedPath.split("/").includes("..")) return next();
+  const localPath = path.resolve(PUBLIC_DIR, requestedPath);
+  if (!localPath.startsWith(path.resolve(PUBLIC_DIR) + path.sep) || fs.existsSync(localPath)) return next();
+  try { res.redirect(302, await createNocturneSignedUrl(requestedPath, 1800)); }
+  catch (err) { console.warn("Durable media fallback unavailable:", requestedPath, err instanceof Error ? err.message : err); next(); }
+});
 
 const imageStorage = (destDir: string, prefix: string) =>
   multer.diskStorage({
@@ -259,6 +270,37 @@ async function createNocturneSignedUrl(objectPath: string, expiresIn = 3600): Pr
   return data.signedURL.startsWith("http") ? data.signedURL : `${NOCTURNE_SUPABASE_URL}/storage/v1${data.signedURL.startsWith("/") ? "" : "/"}${data.signedURL}`;
 }
 
+function getPublicAssetObjectPath(publicPath: string): string | null {
+  const normalized = String(publicPath || "").replace(/^\\/+/, "").replace(/\\\\/g, "/");
+  if (!normalized || normalized.split("/").includes("..")) return null;
+  const allowed = ["projects/", "scenes/", "uploads/audio/", "renders/", "characters/"];
+  return allowed.some((prefix) => normalized.startsWith(prefix)) ? normalized : null;
+}
+async function mirrorPublicAssetToSupabase(publicPath: string): Promise<void> {
+  const objectPath = getPublicAssetObjectPath(publicPath);
+  if (!objectPath) throw new Error(`Refusing to persist invalid media path: ${publicPath}`);
+  const fullPath = path.resolve(PUBLIC_DIR, objectPath);
+  if (!fullPath.startsWith(path.resolve(PUBLIC_DIR) + path.sep) || !fs.existsSync(fullPath)) throw new Error(`Cannot persist missing media file: ${publicPath}`);
+  const bytes = fs.readFileSync(fullPath);
+  if (!bytes.length) throw new Error(`Cannot persist empty media file: ${publicPath}`);
+  await uploadNocturneObject(objectPath, bytes, getAssetContentType(fullPath));
+}
+async function restorePublicAssetFromSupabase(publicPath: string | null | undefined): Promise<boolean> {
+  if (!publicPath) return false;
+  const objectPath = getPublicAssetObjectPath(publicPath);
+  if (!objectPath) return false;
+  const fullPath = path.resolve(PUBLIC_DIR, objectPath);
+  if (!fullPath.startsWith(path.resolve(PUBLIC_DIR) + path.sep)) return false;
+  if (fs.existsSync(fullPath)) return true;
+  const signedUrl = await createNocturneSignedUrl(objectPath, 1800);
+  const response = await fetch(signedUrl);
+  if (!response.ok) throw new Error(`Could not restore ${objectPath} from Supabase Storage (${response.status}).`);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (!bytes.length) throw new Error(`Supabase returned an empty object for ${objectPath}.`);
+  fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+  fs.writeFileSync(fullPath, bytes);
+  return true;
+}
 function getAssetContentType(filePath: string): string {
   const ext = path.extname(filePath).toLowerCase();
   return ({
@@ -289,6 +331,7 @@ async function downloadImageToPublic(imageUrl: string, destDir: string, prefix: 
   const buffer = Buffer.from(await response.arrayBuffer());
   fs.writeFileSync(fullPath, buffer);
   const relFromPublic = path.relative(PUBLIC_DIR, fullPath).split(path.sep).join("/");
+  await mirrorPublicAssetToSupabase(relFromPublic);
   return `/${relFromPublic}`;
 }
 
@@ -394,6 +437,7 @@ async function separateVocalsWithModalDemucs(audioAbsPath: string, projectDir: s
       if (vocalsBuffer.length < 1024) throw new Error("Modal Demucs returned an empty vocal stem.");
       const vocalsPath = path.join(projectDir, "vocals.wav");
       fs.writeFileSync(vocalsPath, vocalsBuffer);
+      await mirrorPublicAssetToSupabase(`/projects/${path.basename(projectDir)}/vocals.wav`);
       return `/projects/${path.basename(projectDir)}/vocals.wav`;
     }
     const status = (await resultResponse.json()) as { status?: string; detail?: string };
@@ -509,6 +553,7 @@ async function saveScenePngFromModalFlux(params: {
     referenceImagePath: params.referenceImagePath,
     targetAbsPath: targetPngPath,
   });
+  await mirrorPublicAssetToSupabase(`/projects/${params.projectId}/scene_${params.orderIndex}.png`);
   return `/projects/${params.projectId}/scene_${params.orderIndex}.png`;
 }
 
@@ -1155,6 +1200,7 @@ app.post("/api/projects/:id/analyze-audio", uploadAudioTrack.single("file"), asy
     }
 
     const audioPath = `/projects/${id}/song.mp3`;
+    await mirrorPublicAssetToSupabase(audioPath);
 
     // Persist song.mp3 immediately even before remote AI analysis
     const savedWithAudio = await prisma.project.update({
@@ -1317,6 +1363,7 @@ app.post("/api/projects/:id/audio", uploadAudioTrack.single("file"), async (req:
     }
 
     const relPath = `/uploads/audio/${file.filename}`;
+    await mirrorPublicAssetToSupabase(relPath);
     if (kind === "vocalStem") {
       deletePublicAsset(existing.vocalStemPath);
     } else {
@@ -2213,11 +2260,13 @@ app.post("/api/scenes/:id/upload-image", uploadScenePhoto.single("photo"), async
       res.status(404).json({ error: "Scene not found." });
       return;
     }
+    const newImagePath = `/scenes/${file.filename}`;
+    await mirrorPublicAssetToSupabase(newImagePath);
     deletePublicAsset(existing.imagePath);
     const scene = await prisma.scene.update({
       where: { id },
       data: {
-        imagePath: `/scenes/${file.filename}`,
+        imagePath: newImagePath,
         status: "ready",
       },
     });
@@ -2386,6 +2435,7 @@ async function runRenderPipeline(
     const renderSingleScene = async (i: number): Promise<void> => {
       const s = readyScenes[i];
       const shotNum = s.orderIndex + 1;
+      await restorePublicAssetFromSupabase(s.imagePath);
       const srcImgAbs = path.join(PUBLIC_DIR, String(s.imagePath).replace(/^\/+/, ""));
       if (!fs.existsSync(srcImgAbs)) {
         job.scenes[s.id] = {
@@ -2473,6 +2523,7 @@ async function runRenderPipeline(
         if (fs.existsSync(rawClipAbs)) fs.unlinkSync(rawClipAbs);
 
         orderedClipPaths[i] = finalClipAbs;
+        await mirrorPublicAssetToSupabase(`/projects/${project.id}/clip_${s.orderIndex}.mp4`);
         await prisma.scene.update({
           where: { id: s.id },
           data: {
@@ -2586,6 +2637,7 @@ async function runRenderPipeline(
       ]);
     }
 
+    await mirrorPublicAssetToSupabase(`/projects/${project.id}/final.mp4`);
     await prisma.project.update({
       where: { id: project.id },
       data: {
@@ -2627,6 +2679,9 @@ app.post("/api/projects/:id/render", async (req: Request, res: Response) => {
       return;
     }
 
+    for (const scene of project.scenes) if (scene.imagePath) await restorePublicAssetFromSupabase(scene.imagePath);
+    if (project.audioPath) await restorePublicAssetFromSupabase(project.audioPath);
+    if (project.vocalStemPath) await restorePublicAssetFromSupabase(project.vocalStemPath);
     const readyScenes = project.scenes.filter((s) => Boolean(s.imagePath));
     if (readyScenes.length === 0) {
       res.status(400).json({
