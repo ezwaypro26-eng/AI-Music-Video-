@@ -116,7 +116,7 @@ class WhisperWorker:
                 pieces[-1] += repeated.group(2)
             elif not repeated:
                 # Some rapid ad-libs are emitted as one unhyphenated token
-                # ("hahaha", "ohohoh"). Split only exact repeated 1-3 letter
+                # ("hahaha", "ohohoh"). Split only exact repeated 1-4 letter
                 # syllable patterns; ordinary words remain untouched.
                 punctuation_match = re.search(r"([.,!?;:]+)$", text)
                 punctuation = punctuation_match.group(1) if punctuation_match else ""
@@ -149,6 +149,16 @@ class WhisperWorker:
                 "Whisper did not return usable word-level timestamps. "
                 "The audio was not assigned fabricated phrase-level timestamps; retry transcription."
             )
+
+        # The ASR pipeline must return words in audio order. Do not silently sort
+        # a timestamp reset (for example, chunk-local 30-second offsets) into a
+        # misleading timeline.
+        for previous, current in zip(raw_occurrences, raw_occurrences[1:]):
+            if current["raw_start"] < previous["raw_start"] - 0.001:
+                raise RuntimeError(
+                    "Whisper word timestamps moved backwards. The audio may have been returned with chunk-local offsets; "
+                    "transcription was stopped rather than saving a scrambled lyric timeline."
+                )
 
         # Group phrases after stable chronological ordering, using original acoustic gaps.
         # Allocate the complete transcript span into contiguous, millisecond
