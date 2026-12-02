@@ -97,7 +97,7 @@ def generate_a2vid(image_b64: str, audio_b64: str, prompt: str, aspect_ratio: st
 
         probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(audio_path)], check=True, capture_output=True, text=True)
         audio_duration = max(1.0, min(12.0, float(probe.stdout.strip())))
-        width, height = (544, 960) if aspect_ratio == "9:16" else ((768, 768) if aspect_ratio == "1:1" else (960, 544))
+        width, height = (576, 960) if aspect_ratio == "9:16" else ((768, 768) if aspect_ratio == "1:1" else (960, 576))
         cmd = [
             "uv", "run", "--project", str(REPO_DIR), "python", "-m", "ltx_pipelines.a2vid_two_stage",
             "--transformer-path", paths["transformer"],
