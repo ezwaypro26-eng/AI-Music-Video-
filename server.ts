@@ -951,7 +951,8 @@ app.post("/api/characters/generate", async (req: Request, res: Response) => {
       aspectRatio: "3:4",
       targetAbsPath,
     });
-    const refImagePath = `/characters/${filename}`;
+    const refImagePath = `characters/${filename}`;
+    await mirrorPublicAssetToSupabase(refImagePath);
 
     const character = await prisma.character.create({
       data: {
@@ -962,7 +963,7 @@ app.post("/api/characters/generate", async (req: Request, res: Response) => {
       include: { _count: { select: { projects: true } } },
     });
 
-    res.status(201).json({ character });
+    res.status(201).json({ character: { ...character, refImagePath: await createNocturneSignedUrl(refImagePath) } });
   } catch (err) {
     console.error("POST /api/characters/generate failed:", err);
     const message = err instanceof Error ? err.message : "Failed to generate artist portrait.";
@@ -2112,9 +2113,9 @@ app.post("/api/projects/:id/generate-keyframes", async (req: Request, res: Respo
       return;
     }
 
-    // FLUX runs on one A100 container; process one keyframe at a time
-    // to avoid queuing simultaneous model calls against the same GPU.
+    // FLUX runs on one A100 container; process one keyframe at a time.
     for (const scene of project.scenes) {
+      await prisma.scene.update({ where: { id: scene.id }, data: { status: "generating" } });
       const imagePath = await generateSceneWithProjectCast({
         projectId: project.id,
         orderIndex: scene.orderIndex,
@@ -2143,6 +2144,8 @@ app.post("/api/projects/:id/generate-keyframes", async (req: Request, res: Respo
     res.json({ project: updated });
   } catch (err) {
     console.error("POST /api/projects/:id/generate-keyframes failed:", err);
+    const failedScene = await prisma.scene.findFirst({ where: { projectId: id, status: "generating" }, orderBy: { orderIndex: "asc" } }).catch(() => null);
+    if (failedScene) await prisma.scene.update({ where: { id: failedScene.id }, data: { status: "error" } }).catch(() => null);
     const message = err instanceof Error ? err.message : "Failed to generate all keyframes.";
     res.status(500).json({ error: message });
   }
