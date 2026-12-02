@@ -132,26 +132,12 @@ class WhisperWorker:
                 "The audio was not assigned fabricated phrase-level timestamps; retry transcription."
             )
 
-        # Determine phrase groupings from the original acoustic gaps before
-        # converting the word windows into a continuous, non-overlapping timeline.
-        for index, word in enumerate(raw_occurrences):
-            if current_indices:
-                previous = raw_occurrences[current_indices[-1]]
-                phrase_start = raw_occurrences[current_indices[0]]["raw_start"]
-                pause = word["raw_start"] - previous["raw_end"]
-                phrase_duration = word["raw_end"] - phrase_start
-                if pause >= 0.60 or phrase_duration >= 4.5 or len(current_indices) >= 9:
-                    phrase_ranges.append((current_indices[0], current_indices[-1] + 1))
-                    current_indices = []
-            current_indices.append(index)
-        if current_indices:
-            phrase_ranges.append((current_indices[0], current_indices[-1] + 1))
-
+        # Group phrases after stable chronological ordering, using original acoustic gaps.
         # Allocate the complete transcript span into contiguous, millisecond
         # windows. This removes overlaps and timing gaps while preserving each
         # occurrence's relative duration. Stable input order breaks exact ties,
         # so "yeah yeah yeah" can never collapse into one timestamp.
-        raw_occurrences.sort(key=lambda word: (word["raw_start"], word["raw_end"], word["source_index"]))
+        raw_occurrences.sort(key=lambda word: (word["raw_start"], word["source_index"]))
         # Rebuild phrase ranges after sorting, using the original acoustic pauses.
         phrase_ranges = []
         current_indices = []
