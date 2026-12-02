@@ -22,6 +22,7 @@ import {
   Video,
   Wand2,
 } from "lucide-react";
+import { DEFAULT_VIDEO_STYLE, VIDEO_STYLES, getVideoStylePreview, normalizeVideoStyle } from "../lib/videoStyles";
 import type {
   Character,
   MusicVideoType,
@@ -182,6 +183,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
   const [newConcept, setNewConcept] = useState("");
   const [newAspectRatio, setNewAspectRatio] = useState<"16:9" | "9:16">("16:9");
   const [newVideoType, setNewVideoType] = useState<MusicVideoType>("narrative");
+  const [newVisualStyle, setNewVisualStyle] = useState<string>(DEFAULT_VIDEO_STYLE);
   const [newCharacterId, setNewCharacterId] = useState<string>(preselectedCharacterId || "");
   const [newRawLyrics, setNewRawLyrics] = useState("");
   const [newAudioFile, setNewAudioFile] = useState<File | null>(null);
@@ -203,6 +205,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
   const [concept, setConcept] = useState("");
   const [aspectRatio, setAspectRatio] = useState<string>("16:9");
   const [videoType, setVideoType] = useState<MusicVideoType>("narrative");
+  const [visualStyle, setVisualStyle] = useState<string>(DEFAULT_VIDEO_STYLE);
   const [characterId, setCharacterId] = useState<string>("");
   const [castDraft, setCastDraft] = useState<CastDraftEntry[]>([]);
   const [castPickerId, setCastPickerId] = useState("");
@@ -299,6 +302,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
     setConcept(activeProject.concept || "");
     setAspectRatio(activeProject.aspectRatio || "16:9");
     setVideoType(normalizeMusicVideoType(activeProject.videoType));
+    setVisualStyle(normalizeVideoStyle(activeProject.visualStyle));
     setCharacterId(activeProject.characterId || "");
     const savedCast = (activeProject.castMembers || []).map((entry) => ({
       artistId: entry.artistId, role: entry.role || "Lead Vocalist", appearanceNotes: entry.appearanceNotes || "",
@@ -479,6 +483,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
           concept: newConcept.trim(),
           aspectRatio: newAspectRatio,
           videoType: newVideoType,
+          visualStyle: newVisualStyle,
           rawLyrics: newRawLyrics,
           characterId: newCharacterId || null,
           castMembers: newCharacterId ? [{ artistId: newCharacterId, role: "Lead Vocalist", appearanceNotes: "" }] : [],
@@ -524,6 +529,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
       setNewTitle("");
       setNewConcept("");
       setNewRawLyrics("");
+      setNewVisualStyle(DEFAULT_VIDEO_STYLE);
       setNewAudioFile(null);
       onToggleNewProject(false);
     } catch (err) {
@@ -590,6 +596,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
           concept,
           aspectRatio,
           videoType,
+          visualStyle,
           rawLyrics,
           characterId: castDraft[0]?.artistId || characterId || null,
           castMembers: castDraft.map((entry, index) => ({ ...entry, sortOrder: index + 1 })),
@@ -636,6 +643,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
           rawLyrics,
           characterId: castDraft[0]?.artistId || characterId || null,
           castMembers: castDraft.map((entry, index) => ({ ...entry, sortOrder: index + 1 })),
+          visualStyle,
           scopeMode,
           sectionStartSec,
           sectionEndSec: clampedSectionEndSec,
@@ -1148,6 +1156,18 @@ export const MvStudio: React.FC<MvStudioProps> = ({
             </div>
           </div>
 
+<div className="space-y-3">
+<div><span className="block text-sm font-semibold text-zinc-100">Video Style</span><p className="text-xs text-zinc-400 mt-1">Tap a picture to choose the visual aesthetic.</p></div>
+<div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+{VIDEO_STYLES.map((style) => {
+const selected = newVisualStyle === style.id;
+return <button key={style.id} type="button" aria-pressed={selected} onClick={() => setNewVisualStyle(style.id)} className={"overflow-hidden rounded-xl border-2 text-left transition-all " + (selected ? "border-amber-400" : "border-zinc-800 hover:border-zinc-600")}>
+<div className="relative aspect-video bg-zinc-900"><img src={getVideoStylePreview(style)} alt={style.name + " visual example"} className="w-full h-full object-cover" /><span className="absolute top-2 right-2 rounded-full bg-black/70 px-2 py-1 text-[10px] text-white">{selected ? "✓ SELECTED" : "PREVIEW"}</span></div>
+<div className="p-2.5 bg-zinc-950"><div className="text-xs sm:text-sm font-semibold text-zinc-100">{style.name}</div><p className="text-[10px] sm:text-xs text-zinc-400 mt-1">{style.description}</p><p className="text-[10px] text-amber-300 mt-1">{style.bestFor}</p></div>
+</button>;
+})}
+</div>
+</div>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             <div className="space-y-2">
               <label htmlFor="new-proj-concept" className="block text-sm font-medium text-zinc-200">
@@ -1483,6 +1503,18 @@ export const MvStudio: React.FC<MvStudioProps> = ({
                   </select>
                 </div>
 
+                <div className="sm:col-span-4"><div className="space-y-3">
+<div><span className="block text-sm font-semibold text-zinc-100">Video Style</span><p className="text-xs text-zinc-400 mt-1">Tap a picture to choose the visual aesthetic.</p></div>
+<div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+{VIDEO_STYLES.map((style) => {
+const selected = visualStyle === style.id;
+return <button key={style.id} type="button" aria-pressed={selected} onClick={() => setVisualStyle(style.id)} className={"overflow-hidden rounded-xl border-2 text-left transition-all " + (selected ? "border-amber-400" : "border-zinc-800 hover:border-zinc-600")}>
+<div className="relative aspect-video bg-zinc-900"><img src={getVideoStylePreview(style)} alt={style.name + " visual example"} className="w-full h-full object-cover" /><span className="absolute top-2 right-2 rounded-full bg-black/70 px-2 py-1 text-[10px] text-white">{selected ? "✓ SELECTED" : "PREVIEW"}</span></div>
+<div className="p-2.5 bg-zinc-950"><div className="text-xs sm:text-sm font-semibold text-zinc-100">{style.name}</div><p className="text-[10px] sm:text-xs text-zinc-400 mt-1">{style.description}</p><p className="text-[10px] text-amber-300 mt-1">{style.bestFor}</p></div>
+</button>;
+})}
+</div>
+</div></div>
                 <div className="sm:col-span-3 space-y-1.5">
                   <span className="block text-xs font-medium text-zinc-400">Frame Ratio</span>
                   <div className="grid grid-cols-2 gap-2">
