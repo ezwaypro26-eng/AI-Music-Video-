@@ -29,11 +29,9 @@ For GitHub Actions deployment, add `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET` und
 
 ## Deploy the existing services
 
-The existing workflow `.github/workflows/deploy-modal-ltx.yml` deploys Demucs, Whisper, B-roll LTX, and FLUX. It does not deploy A2Vid.
+The single workflow `.github/workflows/deploy-modal-ltx.yml` deploys Demucs, Whisper, B-roll LTX, LTX-2.5 A2Vid performance generation, and FLUX together. This keeps the LTX family in one deployment workflow while preserving separate B-roll and audio-conditioned endpoints.
 
-## Deploy LTX-2.5 A2Vid
-
-The separate workflow `.github/workflows/deploy-modal-ltx-a2vid.yml` is manual. After reviewing and merging the worker, open GitHub **Actions**, choose **Deploy LTX-2.5 A2Vid lip-sync service**, and run it. The final step prints `MODAL_LTX_A2V_URL`.
+The unified deployment prints both `MODAL_LTX_URL` (B-roll) and `MODAL_LTX_A2V_URL` (audio-conditioned performance) for Render configuration.
 
 The worker downloads the official split LTX-2.5 assets into its persistent Modal Volume on first inference. The full 22B development transformer and related assets require substantial download time, storage, system RAM, and GPU time. The worker currently limits each vocal slice to 12 seconds; longer performances must be divided into shorter shots.
 
