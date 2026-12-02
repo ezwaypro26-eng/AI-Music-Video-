@@ -107,7 +107,7 @@ class WhisperWorker:
                 raise RuntimeError(f"Whisper returned an invalid time window for '{text}'.")
             
             repeated = re.fullmatch(
-                r"([A-Za-zÀ-ÿ]{1,4})(?:[-–—]\\1){1,}([.,!?;:]?)",
+                r"([A-Za-zÀ-ÿ]{1,4})(?:[-–—]\1){1,}([.,!?;:]?)",
                 text,
                 flags=re.IGNORECASE,
             )
