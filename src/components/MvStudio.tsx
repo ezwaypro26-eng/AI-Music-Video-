@@ -933,7 +933,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
         const missingScenes = Array.isArray(data.missingScenes)
           ? data.missingScenes.map((scene: { shotNumber: number; label?: string }) =>
               `Shot ${String(scene.shotNumber).padStart(2, "0")}${scene.label ? ` — ${scene.label}` : ""}`
-            ).join("\\n")
+            ).join("\n")
           : "";
         throw new Error(missingScenes
           ? `Render blocked. These scenes need keyframe images saved on disk:\\n${missingScenes}\\nGenerate or upload the missing keyframes, then render again.`
