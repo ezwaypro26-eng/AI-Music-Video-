@@ -246,6 +246,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [confirmDeleteProj, setConfirmDeleteProj] = useState(false);
+  const [confirmSectionStoryboard, setConfirmSectionStoryboard] = useState(false);
 
   const analyzeAudioInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -621,6 +622,19 @@ export const MvStudio: React.FC<MvStudioProps> = ({
     } finally {
       setSavingMeta(false);
     }
+  };
+
+  const requestGenerateStoryboard = () => {
+    if (scopeMode === "section") {
+      setConfirmSectionStoryboard(true);
+      return;
+    }
+    void handleGenerateStoryboard();
+  };
+
+  const proceedWithSectionStoryboard = () => {
+    setConfirmSectionStoryboard(false);
+    void handleGenerateStoryboard();
   };
 
   const handleGenerateStoryboard = async () => {
@@ -1979,7 +1993,7 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                 <button
                   type="button"
                   disabled={generatingStoryboard || generatingKeyframes}
-                  onClick={handleGenerateStoryboard}
+                  onClick={requestGenerateStoryboard}
                   className="min-h-[50px] px-6 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-zinc-950 text-sm sm:text-base font-semibold transition-colors flex items-center gap-2"
                 >
                   {generatingStoryboard ? (
@@ -2575,6 +2589,85 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                 <span className="font-mono text-zinc-400">STEP 05</span> · Your final rendered MP4 player and iPad Photos download button will appear here once Step 04 finishes.
               </div>
             )}
+          </section>
+        </div>
+      )}
+      {confirmSectionStoryboard && activeProject && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-4"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setConfirmSectionStoryboard(false);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="section-storyboard-confirm-title"
+            aria-describedby="section-storyboard-confirm-description"
+            className="w-full max-w-lg rounded-2xl border border-amber-500/40 bg-[#151518] p-5 sm:p-6 shadow-2xl"
+          >
+            <div className="flex items-start gap-3">
+              <div className="mt-0.5 rounded-xl bg-amber-500/15 p-2 text-amber-300">
+                <AlertCircle className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <h2 id="section-storyboard-confirm-title" className="text-lg font-semibold text-zinc-100">
+                  Confirm Section Storyboard
+                </h2>
+                <p id="section-storyboard-confirm-description" className="mt-1 text-sm text-zinc-400">
+                  Review what will happen before any storyboard data is changed.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-5 space-y-3 rounded-xl border border-zinc-800 bg-zinc-950/70 p-4 text-sm">
+              <div className="flex items-center justify-between gap-4">
+                <span className="text-zinc-400">Current storyboard</span>
+                <strong className="tabular-nums text-zinc-100">
+                  {activeProject.scenes.length} {activeProject.scenes.length === 1 ? "shot" : "shots"}
+                </strong>
+              </div>
+              <div className="flex items-center justify-between gap-4">
+                <span className="text-zinc-400">Selected time range</span>
+                <strong className="font-mono tabular-nums text-zinc-100">
+                  {formatTimecode(sectionStartSec)} – {formatTimecode(clampedSectionEndSec)}
+                </strong>
+              </div>
+              <div className="flex items-center justify-between gap-4">
+                <span className="text-zinc-400">Estimated new shots</span>
+                <strong className="tabular-nums text-amber-300">
+                  ~{Math.max(1, Math.round((clampedSectionEndSec - sectionStartSec) / 4.5))} shots
+                </strong>
+              </div>
+              <div className="border-t border-zinc-800 pt-3">
+                <div className="flex items-center justify-between gap-4">
+                  <span className="text-zinc-400">Operation</span>
+                  <strong className="tracking-wide text-amber-300">MERGE</strong>
+                </div>
+                <p className="mt-2 text-xs leading-relaxed text-zinc-400">
+                  New shots will replace existing shots that overlap this selected time range. All existing shots outside the range will be preserved and combined into one chronological storyboard.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                onClick={() => setConfirmSectionStoryboard(false)}
+                className="min-h-[46px] rounded-xl border border-zinc-700 bg-zinc-900 px-5 text-sm font-medium text-zinc-200 hover:bg-zinc-800"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={proceedWithSectionStoryboard}
+                disabled={generatingStoryboard || generatingKeyframes}
+                className="min-h-[46px] rounded-xl bg-amber-500 px-5 text-sm font-semibold text-zinc-950 hover:bg-amber-400 disabled:opacity-60"
+              >
+                Proceed
+              </button>
+            </div>
           </section>
         </div>
       )}
