@@ -930,7 +930,14 @@ export const MvStudio: React.FC<MvStudioProps> = ({
       const data = await res.json();
       if (!res.ok) {
         setRenderingVideo(false);
-        throw new Error(data.error || "Failed to start music video render.");
+        const missingScenes = Array.isArray(data.missingScenes)
+          ? data.missingScenes.map((scene: { shotNumber: number; label?: string }) =>
+              `Shot ${String(scene.shotNumber).padStart(2, "0")}${scene.label ? ` — ${scene.label}` : ""}`
+            ).join("\\n")
+          : "";
+        throw new Error(missingScenes
+          ? `Render blocked. These scenes need keyframe images saved on disk:\\n${missingScenes}\\nGenerate or upload the missing keyframes, then render again.`
+          : data.error || "Failed to start music video render.");
       }
       if (data.job) {
         setRenderJob(data.job);
