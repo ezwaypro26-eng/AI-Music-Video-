@@ -38,7 +38,7 @@ app.use(express.static(PUBLIC_DIR));
 app.use(async (req: Request, res: Response, next) => {
   if (req.method !== "GET" && req.method !== "HEAD") return next();
   let requestedPath: string;
-  try { requestedPath = decodeURIComponent(req.path).replace(/^\\/+/, ""); } catch { return res.status(400).send("Invalid media path."); }
+  try { requestedPath = decodeURIComponent(req.path).replace(/^\/+/, ""); } catch { return res.status(400).send("Invalid media path."); }
   const allowed = ["projects/", "scenes/", "uploads/audio/", "renders/", "characters/"];
   if (!allowed.some((prefix) => requestedPath.startsWith(prefix)) || requestedPath.split("/").includes("..")) return next();
   const localPath = path.resolve(PUBLIC_DIR, requestedPath);
@@ -271,7 +271,7 @@ async function createNocturneSignedUrl(objectPath: string, expiresIn = 3600): Pr
 }
 
 function getPublicAssetObjectPath(publicPath: string): string | null {
-  const normalized = String(publicPath || "").replace(/^\\/+/, "").replace(/\\\\/g, "/");
+  const normalized = String(publicPath || "").replace(/^\/+/, "").replace(/\\/g, "/");
   if (!normalized || normalized.split("/").includes("..")) return null;
   const allowed = ["projects/", "scenes/", "uploads/audio/", "renders/", "characters/"];
   return allowed.some((prefix) => normalized.startsWith(prefix)) ? normalized : null;
