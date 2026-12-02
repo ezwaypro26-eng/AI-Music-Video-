@@ -1020,7 +1020,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
       )}
 
       {error && (
-        <div role="alert" className="rounded-xl bg-red-950/50 border border-red-800/70 px-4 py-3 text-sm text-red-200">
+        <div role="alert" className="rounded-xl bg-red-950/50 border border-red-800/70 px-4 py-3 text-sm text-red-200 whitespace-pre-line">
           {error}
         </div>
       )}
