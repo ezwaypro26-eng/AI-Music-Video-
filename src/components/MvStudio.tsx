@@ -684,8 +684,25 @@ export const MvStudio: React.FC<MvStudioProps> = ({
       `Generating ${activeProject.scenes.length} consistent keyframes sequentially through the single FLUX GPU worker and saving to public/projects/${activeProject.id}/...`
     );
 
+    const projectId = activeProject.id;
+    const total = activeProject.scenes.length;
+    const progressTimer = window.setInterval(async () => {
+      try {
+        const progressRes = await fetch("/api/projects");
+        if (!progressRes.ok) return;
+        const progressData = await progressRes.json();
+        const latest = (progressData.projects || []).find((project: Project) => project.id === projectId);
+        if (!latest) return;
+        onProjectUpdated(latest);
+        const ready = latest.scenes.filter((scene: Scene) => scene.status === "ready" && Boolean(scene.imagePath)).length;
+        const generating = latest.scenes.filter((scene: Scene) => scene.status === "generating").length;
+        setProcessingStage(`Generating keyframes: ${ready}/${total} ready${generating ? ` • ${generating} generating` : ""}. Keep this tab open.`);
+      } catch {
+        // The main generation request remains authoritative; ignore temporary polling errors.
+      }
+    }, 4000);
     try {
-      const res = await fetch(`/api/projects/${activeProject.id}/generate-keyframes`, {
+      const res = await fetch(`/api/projects/${projectId}/generate-keyframes`, {
         method: "POST",
       });
       const data = await res.json();
@@ -697,6 +714,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to generate all keyframes.");
     } finally {
+      window.clearInterval(progressTimer);
       setGeneratingKeyframes(false);
       setProcessingStage(null);
     }
