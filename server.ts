@@ -2359,6 +2359,7 @@ app.post("/api/scenes/:id/generate-image", async (req: Request, res: Response) =
       return;
     }
 
+    await prisma.scene.update({ where: { id }, data: { status: "generating" } });
     const imagePath = await generateSceneWithProjectCast({
       projectId: scene.projectId,
       orderIndex: scene.orderIndex,
@@ -2377,6 +2378,8 @@ app.post("/api/scenes/:id/generate-image", async (req: Request, res: Response) =
     res.json({ scene: updated });
   } catch (err) {
     console.error("POST /api/scenes/:id/generate-image failed:", err);
+    const id = String(req.params.id);
+    await prisma.scene.update({ where: { id }, data: { status: "error" } }).catch(() => null);
     const message = err instanceof Error ? err.message : "Failed to generate scene frame.";
     res.status(500).json({ error: message });
   }
