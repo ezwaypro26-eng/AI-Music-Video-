@@ -1327,10 +1327,17 @@ app.post("/api/projects/:id/analyze-audio", uploadAudioTrack.single("file"), asy
       .filter((segment): segment is NonNullable<typeof segment> => segment !== null)
       .map((segment, index) => ({ ...segment, orderIndex: index }));
 
-    const segmentedWordCount = segments.reduce((count, segment) => count + segment.words.length, 0);
-    if (segments.length === 0 || segmentedWordCount !== normalizedWords.length) {
+    const segmentedWords = segments.flatMap((segment) => segment.words);
+    const segmentedWordCount = segmentedWords.length;
+    const wordSequenceMatches = segmentedWordCount === normalizedWords.length &&
+      segmentedWords.every((word, index) =>
+        word.text === normalizedWords[index].text &&
+        Number(word.startSec.toFixed(3)) === normalizedWords[index].startSec &&
+        Number(word.endSec.toFixed(3)) === normalizedWords[index].endSec
+      );
+    if (segments.length === 0 || !wordSequenceMatches) {
       throw new Error(
-        `Whisper returned ${normalizedWords.length} word occurrences but only ${segmentedWordCount} were assigned to lyric segments. Audio analysis was stopped to prevent missing or duplicated lyric timing.`
+        `Whisper returned ${normalizedWords.length} word occurrences but the phrase segments did not preserve every occurrence exactly once (${segmentedWordCount} assigned). Audio analysis was stopped to prevent missing or duplicated lyric timing.`
       );
     }
     for (let index = 1; index < segments.length; index++) {
@@ -1593,6 +1600,19 @@ LIP-SYNC GATING IS STRICT and applies in every video mode, including Performance
       ? filteredWhisperSegments.flatMap((segment) => segment.words || [])
           .sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec)
       : [];
+    // Never create more timed scenes than there are unique word occurrences.
+    // Otherwise later scenes would be forced to reuse the final word's timestamp.
+    if (useWhisperTimestamps && canonicalTimedWords.length > 0 && draftedScenes.length > canonicalTimedWords.length) {
+      const keptScenes = draftedScenes.slice(0, canonicalTimedWords.length);
+      const overflowLyrics = draftedScenes
+        .slice(canonicalTimedWords.length)
+        .map((scene) => String(scene.lyricSegment || "").trim())
+        .filter(Boolean);
+      const lastScene = keptScenes[keptScenes.length - 1];
+      lastScene.lyricSegment = [lastScene.lyricSegment, ...overflowLyrics].filter(Boolean).join(" / ");
+      draftedScenes = keptScenes;
+    }
+
     const sceneWordWeights = draftedScenes.map((scene) =>
       Math.max(1, String(scene.lyricSegment || "").trim().split(/\s+/).filter(Boolean).length)
     );
