@@ -2797,6 +2797,11 @@ app.post("/api/projects/:id/render", async (req: Request, res: Response) => {
       return;
     }
 
+    if (project.scenes.length === 0) {
+      res.status(400).json({ error: "There are no storyboard scenes to render. Generate the storyboard first." });
+      return;
+    }
+
     const missingKeyframes = await getMissingProjectKeyframes(project.scenes);
     if (missingKeyframes.length > 0) {
       const missingList = missingKeyframes.map((scene) => `Shot ${String(scene.shotNumber).padStart(2, "0")} — ${scene.label}`).join("; ");
