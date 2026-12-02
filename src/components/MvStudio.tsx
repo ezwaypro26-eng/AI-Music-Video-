@@ -1027,6 +1027,9 @@ export const MvStudio: React.FC<MvStudioProps> = ({
       {/* Create New Project + Audio Upload & Analysis Flow */}
       {newProjectOpen && (
         <form
+          id="new-project-form"
+          name="new-project-form"
+          aria-label="Create new music video project"
           onSubmit={handleCreateProject}
           className="rounded-2xl bg-[#111114] border border-zinc-800/90 p-5 sm:p-7 space-y-6"
         >
@@ -1145,6 +1148,8 @@ export const MvStudio: React.FC<MvStudioProps> = ({
               </label>
               <input
                 id="new-proj-title"
+                name="projectTitle"
+                aria-label="Project title"
                 type="text"
                 value={newTitle}
                 onChange={(e) => setNewTitle(e.target.value)}
@@ -1227,6 +1232,8 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
               </label>
               <textarea
                 id="new-proj-concept"
+                name="projectVisualConcept"
+                aria-label="Project visual concept"
                 rows={4}
                 value={newConcept}
                 onChange={(e) => setNewConcept(e.target.value)}
@@ -1241,6 +1248,8 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
               </label>
               <textarea
                 id="new-proj-lyrics"
+                name="projectLyrics"
+                aria-label="Project lyrics"
                 rows={4}
                 value={newRawLyrics}
                 onChange={(e) => setNewRawLyrics(e.target.value)}
@@ -1255,6 +1264,9 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
               6. Upload Song (.mp3 or .wav from iPad)
             </span>
             <input
+              id="new-project-audio"
+              name="projectAudio"
+              aria-label="Upload project audio file"
               ref={newAudioInputRef}
               type="file"
               accept=".mp3,.wav,audio/mpeg,audio/wav,audio/*"
@@ -1457,6 +1469,9 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                 <div className="space-y-1.5">
                   <label className="block text-xs font-medium text-zinc-400">Title</label>
                   <input
+                    id="active-project-title"
+                    name="activeProjectTitle"
+                    aria-label="Project title"
                     type="text"
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
@@ -1473,6 +1488,9 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                     <span className="text-xs font-mono text-amber-400">{castDraft.length}/4</span>
                   </div>
                   <select
+                    id="project-cast-picker"
+                    name="projectCastPicker"
+                    aria-label="Add artist from Artist Locker"
                     value={castPickerId}
                     disabled={castDraft.length >= 4}
                     onChange={(e) => {
@@ -1502,6 +1520,9 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                             </div>
                             <p className="text-xs font-semibold text-zinc-100 truncate">{artist.name}</p>
                             <select
+                              id={"cast-role-" + entry.artistId}
+                              name={"castRole-" + entry.artistId}
+                              aria-label={"Role for " + artist.name}
                               value={standardRole ? entry.role : "Custom role"}
                               onChange={(e) => setCastDraft((prev) => prev.map((item) => item.artistId === entry.artistId ? { ...item, role: e.target.value === "Custom role" ? "" : e.target.value } : item))}
                               className="w-full min-h-[38px] rounded-lg bg-zinc-900 border border-zinc-700 px-2 text-[11px] text-zinc-100"
@@ -1510,9 +1531,12 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                               <option value="Custom role">Custom role…</option>
                             </select>
                             {!standardRole && (
-                              <input value={entry.role} onChange={(e) => setCastDraft((prev) => prev.map((item) => item.artistId === entry.artistId ? { ...item, role: e.target.value } : item))} placeholder="Enter custom role" className="w-full min-h-[36px] rounded-lg bg-zinc-900 border border-zinc-700 px-2 text-[11px] text-zinc-100" />
+                              <input id={"cast-custom-role-" + entry.artistId} name={"castCustomRole-" + entry.artistId} aria-label={"Custom role for " + artist.name} value={entry.role} onChange={(e) => setCastDraft((prev) => prev.map((item) => item.artistId === entry.artistId ? { ...item, role: e.target.value } : item))} placeholder="Enter custom role" className="w-full min-h-[36px] rounded-lg bg-zinc-900 border border-zinc-700 px-2 text-[11px] text-zinc-100" />
                             )}
                             <textarea
+                              id={"cast-appearance-" + entry.artistId}
+                              name={"castAppearance-" + entry.artistId}
+                              aria-label={"Appearance notes for " + artist.name}
                               value={entry.appearanceNotes}
                               onChange={(e) => setCastDraft((prev) => prev.map((item) => item.artistId === entry.artistId ? { ...item, appearanceNotes: e.target.value } : item))}
                               rows={2}
@@ -1532,6 +1556,9 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                 <div className="sm:col-span-5 space-y-1.5">
                   <label className="block text-xs font-medium text-zinc-400">Visual Concept</label>
                   <input
+                    id="active-project-concept"
+                    name="activeProjectConcept"
+                    aria-label="Project visual concept"
                     type="text"
                     value={concept}
                     onChange={(e) => setConcept(e.target.value)}
@@ -1543,6 +1570,9 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                 <div className="sm:col-span-4 space-y-1.5">
                   <label className="block text-xs font-medium text-zinc-400">Music Video Type</label>
                   <select
+                    id="active-project-video-type"
+                    name="activeProjectVideoType"
+                    aria-label="Music video type"
                     value={videoType}
                     onChange={(e) => setVideoType(normalizeMusicVideoType(e.target.value))}
                     className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-zinc-100 focus:outline-none focus:border-amber-500"
@@ -1605,6 +1635,9 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                 </div>
 
                 <input
+                  id="analyze-audio-file"
+                  name="analyzeAudioFile"
+                  aria-label="Choose audio file for analysis"
                   ref={analyzeAudioInputRef}
                   type="file"
                   accept=".mp3,.wav,audio/mpeg,audio/wav,audio/*"
@@ -1879,6 +1912,9 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                         </label>
                         <div className="flex items-center gap-2">
                           <input
+                            id="section-start-seconds"
+                            name="sectionStartSeconds"
+                            aria-label="Section start time in seconds"
                             type="number"
                             step="0.5"
                             min={0}
@@ -1915,6 +1951,9 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                         </label>
                         <div className="flex items-center gap-2">
                           <input
+                            id="section-end-seconds"
+                            name="sectionEndSeconds"
+                            aria-label="Section end time in seconds"
                             type="number"
                             step="0.5"
                             min={sectionStartSec + 4}
@@ -1986,6 +2025,9 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
               </div>
 
               <textarea
+                id="storyboard-lyrics"
+                name="storyboardLyrics"
+                aria-label="Lyrics for storyboard generation"
                 rows={5}
                 value={rawLyrics}
                 onChange={(e) => setRawLyrics(e.target.value)}
@@ -2216,6 +2258,9 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                         <div className="space-y-1.5">
                           <label className="text-[11px] font-medium text-zinc-400">Cast assigned to this shot · choose up to 4</label>
                           <select
+                            id={"scene-cast-picker-" + scene.id}
+                            name={"sceneCastPicker-" + scene.id}
+                            aria-label={"Add or remove artist from shot " + (scene.orderIndex + 1)}
                             value=""
                             onChange={(e) => {
                               const id = e.target.value;
@@ -2304,6 +2349,9 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                             )}
                             <span>Upload Frame</span>
                             <input
+                              id={"scene-frame-upload-" + scene.id}
+                              name={"sceneFrameUpload-" + scene.id}
+                              aria-label={"Upload keyframe for shot " + (scene.orderIndex + 1)}
                               type="file"
                               accept="image/*"
                               className="hidden"
@@ -2329,6 +2377,9 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                               )}
                             </div>
                             <input
+                              id={"scene-start-" + scene.id}
+                              name={"sceneStart-" + scene.id}
+                              aria-label={"Start time for shot " + (scene.orderIndex + 1)}
                               type="number"
                               step="0.1"
                               min="0"
@@ -2353,6 +2404,9 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                               )}
                             </div>
                             <input
+                              id={"scene-end-" + scene.id}
+                              name={"sceneEnd-" + scene.id}
+                              aria-label={"End time for shot " + (scene.orderIndex + 1)}
                               type="number"
                               step="0.1"
                               min="0.5"
@@ -2365,6 +2419,9 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                           <div className="space-y-1">
                             <label className="block text-xs text-zinc-400">Shot Type</label>
                             <select
+                              id={"scene-shot-type-" + scene.id}
+                              name={"sceneShotType-" + scene.id}
+                              aria-label={"Shot type for shot " + (scene.orderIndex + 1)}
                               value={activeShotType}
                               onChange={(e) => updateDraft(scene.id, { shotType: e.target.value })}
                               className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-zinc-100 focus:outline-none focus:border-amber-500"
@@ -2384,6 +2441,9 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                             Image Prompt (Subject, Outfit, Lighting, 35mm Look — No Camera Movement)
                           </label>
                           <textarea
+                            id={"scene-image-prompt-" + scene.id}
+                            name={"sceneImagePrompt-" + scene.id}
+                            aria-label={"Image prompt for shot " + (scene.orderIndex + 1)}
                             rows={3}
                             value={draft.imagePrompt ?? scene.imagePrompt}
                             onChange={(e) => updateDraft(scene.id, { imagePrompt: e.target.value })}
@@ -2396,6 +2456,9 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                             Motion Prompt (Pure Camera &amp; Subject Motion)
                           </label>
                           <textarea
+                            id={"scene-motion-prompt-" + scene.id}
+                            name={"sceneMotionPrompt-" + scene.id}
+                            aria-label={"Motion prompt for shot " + (scene.orderIndex + 1)}
                             rows={2}
                             value={draft.motionPrompt ?? scene.motionPrompt}
                             onChange={(e) => updateDraft(scene.id, { motionPrompt: e.target.value })}
