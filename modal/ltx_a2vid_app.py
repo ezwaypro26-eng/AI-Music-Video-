@@ -21,7 +21,7 @@ MODEL_FILES = {
     "spatial_upsampler": "latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors",
 }
 
-app = modal.App("ai-music-creater-ltx-a2vid")
+app = modal.App("ai-music-creater-ltx-a2vid-v2")
 cache = modal.Volume.from_name("ltx25-a2vid-model-cache", create_if_missing=True)
 hf_secret = modal.Secret.from_name("huggingface-secret")
 
