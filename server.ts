@@ -1598,14 +1598,30 @@ LIP-SYNC GATING IS STRICT and applies in every video mode, including Performance
     // avoids a second transcription and avoids assuming scene N == phrase N.
     const canonicalTimedWords: TimedWord[] = useWhisperTimestamps
       ? filteredWhisperSegments.flatMap((segment) => segment.words || [])
+          .filter((word) =>
+            scopeMode !== "section" ||
+            sectionEndSec <= sectionStartSec ||
+            (word.endSec > sectionStartSec && word.startSec < sectionEndSec)
+          )
+          .map((word) => ({
+            ...word,
+            startSec: scopeMode === "section" && sectionEndSec > sectionStartSec
+              ? Math.max(word.startSec, sectionStartSec)
+              : word.startSec,
+            endSec: scopeMode === "section" && sectionEndSec > sectionStartSec
+              ? Math.min(word.endSec, sectionEndSec)
+              : word.endSec,
+          }))
+          .filter((word) => word.endSec > word.startSec)
           .sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec)
       : [];
-    // Never create more timed scenes than there are unique word occurrences.
-    // Otherwise later scenes would be forced to reuse the final word's timestamp.
-    if (useWhisperTimestamps && canonicalTimedWords.length > 0 && draftedScenes.length > canonicalTimedWords.length) {
-      const keptScenes = draftedScenes.slice(0, canonicalTimedWords.length);
+    // Never create more timed scenes than there are distinct timing units.
+    // Otherwise later scenes would be forced to reuse the final word/phrase.
+    const timingUnitCount = canonicalTimedWords.length || filteredWhisperSegments.length;
+    if (useWhisperTimestamps && timingUnitCount > 0 && draftedScenes.length > timingUnitCount) {
+      const keptScenes = draftedScenes.slice(0, timingUnitCount);
       const overflowLyrics = draftedScenes
-        .slice(canonicalTimedWords.length)
+        .slice(timingUnitCount)
         .map((scene) => String(scene.lyricSegment || "").trim())
         .filter(Boolean);
       const lastScene = keptScenes[keptScenes.length - 1];
@@ -1637,7 +1653,7 @@ LIP-SYNC GATING IS STRICT and applies in every video mode, including Performance
         const firstWord = canonicalTimedWords[Math.min(startWordIndex, canonicalTimedWords.length - 1)];
         const lastWord = canonicalTimedWords[endWordIndex];
         startSec = firstWord.startSec;
-        endSec = Math.max(startSec + 0.1, lastWord.endSec);
+        endSec = lastWord.endSec;
         assignedWordCount = endWordIndex + 1;
       } else if (useWhisperTimestamps && filteredWhisperSegments.length > 0) {
         // Legacy phrase-only records have no word timings. Group their existing
@@ -1651,7 +1667,7 @@ LIP-SYNC GATING IS STRICT and applies in every video mode, including Performance
         const first = filteredWhisperSegments[assignedSegmentCount];
         const last = filteredWhisperSegments[Math.min(filteredWhisperSegments.length - 1, assignedSegmentCount + Math.max(1, count) - 1)];
         startSec = Number(first.startSec);
-        endSec = Math.max(startSec + 0.1, Number(last.endSec));
+        endSec = Number(last.endSec);
         assignedSegmentCount += Math.max(1, count);
       } else {
         startSec = Number(cursor.toFixed(1));
