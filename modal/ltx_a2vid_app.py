@@ -95,6 +95,8 @@ def generate_a2vid(image_b64: str, audio_b64: str, prompt: str, aspect_ratio: st
         image_path.write_bytes(base64.b64decode(image_b64))
         audio_path.write_bytes(base64.b64decode(audio_b64))
 
+        probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(audio_path)], check=True, capture_output=True, text=True)
+        audio_duration = max(1.0, min(12.0, float(probe.stdout.strip())))
         width, height = (544, 960) if aspect_ratio == "9:16" else ((768, 768) if aspect_ratio == "1:1" else (960, 544))
         cmd = [
             "uv", "run", "--project", str(REPO_DIR), "python", "-m", "ltx_pipelines.a2vid_two_stage",
@@ -106,7 +108,7 @@ def generate_a2vid(image_b64: str, audio_b64: str, prompt: str, aspect_ratio: st
             "--spatial-upsampler-path", paths["spatial_upsampler"],
             "--image", str(image_path), "0", "0.85",
             "--audio-path", str(audio_path),
-            "--audio-max-duration", "12",
+            "--audio-max-duration", str(audio_duration),
             "--prompt", prompt,
             "--negative-prompt", "blurry, distorted face, deformed mouth, extra teeth, duplicate features, low quality",
             "--width", str(width),
@@ -133,8 +135,7 @@ async def health():
 @web.post("/warmup")
 async def warmup(request: Request):
     _authorize(request)
-    call = generate_a2vid.spawn("", "", "warmup only", "16:9", 42)
-    return {"call_id": call.object_id, "status": "warming"}
+    return {"status": "ready", "pipeline": "A2VidPipelineTwoStage"}
 
 
 @web.post("/submit")
