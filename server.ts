@@ -1161,6 +1161,11 @@ app.post("/api/projects/:id/analyze-audio", uploadAudioTrack.single("file"), asy
       where: { id },
       data: {
         audioPath,
+        // When audio is uploaded into an existing untitled project, use the
+        // uploaded song filename as its title. Never overwrite a chosen title.
+        ...(existing.title.trim().toLowerCase() === "untitled music video"
+          ? { title: path.basename(file.originalname || file.filename, path.extname(file.originalname || file.filename)).trim() || existing.title }
+          : {}),
         status: "audio_uploaded",
       },
       include: {
