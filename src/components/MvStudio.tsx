@@ -936,7 +936,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
             ).join("\n")
           : "";
         throw new Error(missingScenes
-          ? `Render blocked. These scenes need keyframe images saved on disk:\\n${missingScenes}\\nGenerate or upload the missing keyframes, then render again.`
+          ? `Render blocked. These scenes need keyframe images saved on disk:\n${missingScenes}\nGenerate or upload the missing keyframes, then render again.`
           : data.error || "Failed to start music video render.");
       }
       if (data.job) {
