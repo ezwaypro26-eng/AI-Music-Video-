@@ -157,7 +157,9 @@ class WhisperWorker:
         timeline_start_ms = round(min(word["raw_start"] for word in raw_occurrences) * 1000)
         timeline_end_ms = round(max(word["raw_end"] for word in raw_occurrences) * 1000)
         occurrence_count = len(raw_occurrences)
-        if timeline_end_ms - timeline_start_ms < occurrence_count:
+        span_ms = timeline_end_ms - timeline_start_ms
+        minimum_window_ms = 10 if span_ms >= occurrence_count * 10 else 1
+        if span_ms < occurrence_count * minimum_window_ms:
             raise RuntimeError(
                 "Whisper returned too many repeated word occurrences for the available timestamp precision. "
                 "Retry transcription with a clearer vocal track."
@@ -176,8 +178,8 @@ class WhisperWorker:
                 proposed_ms = timeline_start_ms + round(
                     (timeline_end_ms - timeline_start_ms) * cumulative_weight / total_weight
                 )
-                latest_allowed_ms = timeline_end_ms - (occurrence_count - index - 1)
-                boundary_ms = max(cursor_ms + 1, min(proposed_ms, latest_allowed_ms))
+                latest_allowed_ms = timeline_end_ms - (occurrence_count - index - 1) * minimum_window_ms
+                boundary_ms = max(cursor_ms + minimum_window_ms, min(proposed_ms, latest_allowed_ms))
             words.append({
                 "text": word["text"],
                 "start": round(cursor_ms / 1000, 3),
