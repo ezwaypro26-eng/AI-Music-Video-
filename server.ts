@@ -2379,7 +2379,7 @@ async function runRenderPipeline(
           if (fs.existsSync(baseLipsyncVideoAbs)) fs.unlinkSync(baseLipsyncVideoAbs);
         } else {
           const motionPrompt =
-            s.motionPrompt || "Smooth cinematic camera movement, atmospheric 35mm music video motion";
+            (s.motionPrompt || "Smooth cinematic camera movement, atmospheric music video motion") + ". " + getVideoStyle(project.visualStyle).modifiers;
           const ratioArg: "9:16" | "1:1" | "16:9" =
             project.aspectRatio === "9:16"
               ? "9:16"
