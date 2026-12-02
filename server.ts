@@ -2625,8 +2625,8 @@ app.post("/api/projects/:id/render", async (req: Request, res: Response) => {
     const missingKeyframes = project.scenes.filter((scene) => {
       if (!scene.imagePath) return true;
       const imagePath = String(scene.imagePath);
-      if (/^https?:\\/\\//i.test(imagePath)) return false;
-      const absolutePath = path.join(PUBLIC_DIR, imagePath.replace(/^\\/+/, ""));
+      if (imagePath.startsWith("http://") || imagePath.startsWith("https://")) return false;
+      const absolutePath = path.join(PUBLIC_DIR, imagePath.replace(/^\/+/, ""));
       return !fs.existsSync(absolutePath);
     });
     if (missingKeyframes.length > 0) {
