@@ -53,6 +53,7 @@ export interface Project {
   concept: string;
   aspectRatio: "16:9" | "9:16" | "1:1" | string;
   videoType?: MusicVideoType | string;
+  visualStyle?: string;
   rawLyrics: string;
   lyricsJson: string;
   audioPath: string | null;
