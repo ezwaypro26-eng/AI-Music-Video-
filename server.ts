@@ -344,7 +344,11 @@ function getModalWhisperConfig(): { url: string; token: string } | null {
 
 async function transcribeWithModalWhisper(audioAbsPath: string): Promise<{
   text?: string;
-  chunks?: Array<{ text?: string; timestamp?: [number, number | null] }>;
+  chunks?: Array<{
+    text?: string;
+    timestamp?: [number, number | null];
+    words?: Array<{ text?: string; start?: number; end?: number }>;
+  }>;
   words?: Array<{ text?: string; start?: number; end?: number }>;
 }> {
   const config = getModalWhisperConfig();
@@ -377,7 +381,11 @@ async function transcribeWithModalWhisper(audioAbsPath: string): Promise<{
       status?: string;
       detail?: string;
       text?: string;
-      chunks?: Array<{ text?: string; timestamp?: [number, number | null] }>;
+      chunks?: Array<{
+        text?: string;
+        timestamp?: [number, number | null];
+        words?: Array<{ text?: string; start?: number; end?: number }>;
+      }>;
       words?: Array<{ text?: string; start?: number; end?: number }>;
     };
     if (result.status === "failed") throw new Error(result.detail || "Hugging Face Whisper transcription failed.");
@@ -1256,70 +1264,86 @@ app.post("/api/projects/:id/analyze-audio", uploadAudioTrack.single("file"), asy
     const rawChunks = Array.isArray(whisperData.chunks) ? whisperData.chunks : [];
     const rawWords = Array.isArray(whisperData.words) ? whisperData.words : [];
     const normalizedWords = rawWords
-      .map((word) => ({
+      .map((word, sourceIndex) => ({
         text: String(word.text || "").trim(),
-        startSec: Number(word.start ?? 0),
-        endSec: Number(word.end ?? word.start ?? 0),
+        startSec: Number(word.start),
+        endSec: Number(word.end),
+        sourceIndex,
       }))
-      .filter((word) => word.text.length > 0 && Number.isFinite(word.startSec) && Number.isFinite(word.endSec))
-      .map((word) => ({
+      .filter((word) =>
+        word.text.length > 0 &&
+        Number.isFinite(word.startSec) &&
+        Number.isFinite(word.endSec) &&
+        word.startSec >= 0 &&
+        word.endSec > word.startSec
+      )
+      .sort((a, b) => a.startSec - b.startSec || a.sourceIndex - b.sourceIndex)
+      .map(({ sourceIndex: _sourceIndex, ...word }) => ({
         ...word,
-        startSec: Number(Math.max(0, word.startSec).toFixed(3)),
-        endSec: Number(Math.max(Math.max(0, word.startSec) + 0.01, word.endSec).toFixed(3)),
-      }))
-      .sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec)
-      // Whisper occasionally repeats the same token at the exact same
-      // timestamp. Collapse only exact duplicate token/time records; preserve
-      // legitimate repeated words that have distinct timestamps.
-      .filter((word, index, all) => {
-        if (index === 0) return true;
-        const previous = all[index - 1];
-        return !(
-          word.startSec === previous.startSec &&
-          word.endSec === previous.endSec &&
-          word.text.toLowerCase() === previous.text.toLowerCase()
-        );
-      });
+        startSec: Number(word.startSec.toFixed(3)),
+        endSec: Number(word.endSec.toFixed(3)),
+      }));
 
+    if (normalizedWords.length === 0) {
+      throw new Error("Whisper did not return usable word-level timestamps. No estimated phrase timestamps were saved; retry audio analysis.");
+    }
+    for (let index = 1; index < normalizedWords.length; index++) {
+      const previous = normalizedWords[index - 1];
+      const current = normalizedWords[index];
+      if (current.startSec !== previous.endSec) {
+        throw new Error(
+          `Whisper returned a timing gap or overlap before "${current.text}" (${previous.endSec.toFixed(3)}s to ${current.startSec.toFixed(3)}s). Audio analysis was stopped rather than saving an unreliable lyric timeline.`
+        );
+      }
+    }
+
+    // The Whisper worker supplies the exact word occurrences belonging to each
+    // phrase. Do not re-select with inclusive overlap tests: those can attach a
+    // boundary word to two adjacent phrases.
     const segments = rawChunks
       .map((chunk, idx) => {
         const text = String(chunk.text || "").trim();
-        const start = Number(chunk.timestamp?.[0] ?? 0);
-        const rawEnd = chunk.timestamp?.[1];
-        const end = rawEnd !== null && rawEnd !== undefined ? Number(rawEnd) : Number((start + 4).toFixed(2));
-        const words = normalizedWords.filter(
-          (word) => word.endSec >= start && word.startSec <= end
-        );
+        const chunkWords = Array.isArray(chunk.words)
+          ? chunk.words.map((word) => ({
+              text: String(word.text || "").trim(),
+              startSec: Number(word.start),
+              endSec: Number(word.end),
+            })).filter((word) =>
+              word.text.length > 0 &&
+              Number.isFinite(word.startSec) &&
+              Number.isFinite(word.endSec) &&
+              word.endSec > word.startSec
+            )
+          : [];
+        if (!text || chunkWords.length === 0) return null;
         return {
           orderIndex: idx,
-          startSec: Number(start.toFixed(2)),
-          endSec: Number(Math.max(start + 0.1, end).toFixed(2)),
+          startSec: chunkWords[0].startSec,
+          endSec: chunkWords[chunkWords.length - 1].endSec,
           text,
-          words,
+          words: chunkWords,
         };
       })
-      .filter((seg) => seg.text.length > 0)
-      // Some Whisper responses repeat an entire chunk with the same time range.
-      // Remove exact duplicates before exposing the lyric timeline to the UI.
-      .filter((segment, index, all) => {
-        if (index === 0) return true;
-        const previous = all[index - 1];
-        return !(
-          segment.startSec === previous.startSec &&
-          segment.endSec === previous.endSec &&
-          segment.text.toLowerCase() === previous.text.toLowerCase()
-        );
-      })
+      .filter((segment): segment is NonNullable<typeof segment> => segment !== null)
       .map((segment, index) => ({ ...segment, orderIndex: index }));
 
-    if (segments.length === 0 && whisperData.text) {
-      segments.push({
-        orderIndex: 0,
-        startSec: 0,
-        endSec: 8,
-        text: String(whisperData.text).trim(),
-        words: normalizedWords,
-      });
+    const segmentedWords = segments.flatMap((segment) => segment.words);
+    const segmentedWordCount = segmentedWords.length;
+    const wordSequenceMatches = segmentedWordCount === normalizedWords.length &&
+      segmentedWords.every((word, index) =>
+        word.text === normalizedWords[index].text &&
+        Number(word.startSec.toFixed(3)) === normalizedWords[index].startSec &&
+        Number(word.endSec.toFixed(3)) === normalizedWords[index].endSec
+      );
+    if (segments.length === 0 || !wordSequenceMatches) {
+      throw new Error(
+        `Whisper returned ${normalizedWords.length} word occurrences but the phrase segments did not preserve every occurrence exactly once (${segmentedWordCount} assigned). Audio analysis was stopped to prevent missing or duplicated lyric timing.`
+      );
+    }
+    for (let index = 1; index < segments.length; index++) {
+      if (segments[index].startSec !== segments[index - 1].endSec) {
+        throw new Error("Whisper lyric segments are not sequential and contiguous. Audio analysis was stopped rather than saving duplicate or overlapping segment timestamps.");
+      }
     }
 
     // Modal Demucs has already saved the isolated 44.1 kHz vocal stem in the project folder.
@@ -1574,8 +1598,37 @@ LIP-SYNC GATING IS STRICT and applies in every video mode, including Performance
     // avoids a second transcription and avoids assuming scene N == phrase N.
     const canonicalTimedWords: TimedWord[] = useWhisperTimestamps
       ? filteredWhisperSegments.flatMap((segment) => segment.words || [])
+          .filter((word) =>
+            scopeMode !== "section" ||
+            sectionEndSec <= sectionStartSec ||
+            (word.endSec > sectionStartSec && word.startSec < sectionEndSec)
+          )
+          .map((word) => ({
+            ...word,
+            startSec: scopeMode === "section" && sectionEndSec > sectionStartSec
+              ? Math.max(word.startSec, sectionStartSec)
+              : word.startSec,
+            endSec: scopeMode === "section" && sectionEndSec > sectionStartSec
+              ? Math.min(word.endSec, sectionEndSec)
+              : word.endSec,
+          }))
+          .filter((word) => word.endSec > word.startSec)
           .sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec)
       : [];
+    // Never create more timed scenes than there are distinct timing units.
+    // Otherwise later scenes would be forced to reuse the final word/phrase.
+    const timingUnitCount = canonicalTimedWords.length || filteredWhisperSegments.length;
+    if (useWhisperTimestamps && timingUnitCount > 0 && draftedScenes.length > timingUnitCount) {
+      const keptScenes = draftedScenes.slice(0, timingUnitCount);
+      const overflowLyrics = draftedScenes
+        .slice(timingUnitCount)
+        .map((scene) => String(scene.lyricSegment || "").trim())
+        .filter(Boolean);
+      const lastScene = keptScenes[keptScenes.length - 1];
+      lastScene.lyricSegment = [lastScene.lyricSegment, ...overflowLyrics].filter(Boolean).join(" / ");
+      draftedScenes = keptScenes;
+    }
+
     const sceneWordWeights = draftedScenes.map((scene) =>
       Math.max(1, String(scene.lyricSegment || "").trim().split(/\s+/).filter(Boolean).length)
     );
@@ -1600,7 +1653,7 @@ LIP-SYNC GATING IS STRICT and applies in every video mode, including Performance
         const firstWord = canonicalTimedWords[Math.min(startWordIndex, canonicalTimedWords.length - 1)];
         const lastWord = canonicalTimedWords[endWordIndex];
         startSec = firstWord.startSec;
-        endSec = Math.max(startSec + 0.1, lastWord.endSec);
+        endSec = lastWord.endSec;
         assignedWordCount = endWordIndex + 1;
       } else if (useWhisperTimestamps && filteredWhisperSegments.length > 0) {
         // Legacy phrase-only records have no word timings. Group their existing
@@ -1614,7 +1667,7 @@ LIP-SYNC GATING IS STRICT and applies in every video mode, including Performance
         const first = filteredWhisperSegments[assignedSegmentCount];
         const last = filteredWhisperSegments[Math.min(filteredWhisperSegments.length - 1, assignedSegmentCount + Math.max(1, count) - 1)];
         startSec = Number(first.startSec);
-        endSec = Math.max(startSec + 0.1, Number(last.endSec));
+        endSec = Number(last.endSec);
         assignedSegmentCount += Math.max(1, count);
       } else {
         startSec = Number(cursor.toFixed(1));

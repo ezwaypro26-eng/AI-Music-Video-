@@ -1,5 +1,6 @@
 import base64
 import os
+import re
 import secrets
 import subprocess
 import tempfile
@@ -81,62 +82,152 @@ class WhisperWorker:
                 generate_kwargs={"task": "transcribe"},
             )
 
-        words = []
-        for item in result.get("chunks", []) or []:
-            timestamp = item.get("timestamp") or (None, None)
-            start = timestamp[0]
-            end = timestamp[1]
+        raw_occurrences = []
+        phrase_ranges = []
+        current_indices = []
+
+        # Keep every Whisper occurrence, including identical repeated words.
+        # A hyphenated repeated syllable inside one Whisper token (for example,
+        # "ha-ha-ha") is expanded into separate occurrences within that token's
+        # original time window.
+        for source_index, item in enumerate(result.get("chunks", []) or []):
             text = str(item.get("text") or "").strip()
-            if not text or start is None or end is None:
+            if not text:
                 continue
-            start_sec = max(0.0, float(start))
-            end_sec = max(start_sec + 0.01, float(end))
-            words.append({
-                "text": text,
-                "start": round(start_sec, 3),
-                "end": round(end_sec, 3),
-            })
+            timestamp = item.get("timestamp") or (None, None)
+            start, end = timestamp[0], timestamp[1]
+            if start is None or end is None:
+                raise RuntimeError(
+                    f"Whisper returned no word-level time boundary for '{text}'. "
+                    "Timestamped transcription is required; no estimated phrase timing was substituted."
+                )
+            raw_start = max(0.0, float(start))
+            raw_end = float(end)
+            if raw_end <= raw_start:
+                raise RuntimeError(f"Whisper returned an invalid time window for '{text}'.")
+            
+            repeated = re.fullmatch(
+                r"([A-Za-zÀ-ÿ]{1,4})(?:[-–—]\1){1,}([.,!?;:]?)",
+                text,
+                flags=re.IGNORECASE,
+            )
+            pieces = [repeated.group(1)] * (len(re.findall(r"[-–—]", text)) + 1) if repeated else [text]
+            if repeated and repeated.group(2):
+                pieces[-1] += repeated.group(2)
+            elif not repeated:
+                # Some rapid ad-libs are emitted as one unhyphenated token
+                # ("hahaha", "ohohoh"). Split only exact repeated 1-4 letter
+                # syllable patterns; ordinary words remain untouched.
+                punctuation_match = re.search(r"([.,!?;:]+)$", text)
+                punctuation = punctuation_match.group(1) if punctuation_match else ""
+                core = text[:-len(punctuation)] if punctuation else text
+                for syllable_width in (1, 2, 3, 4):
+                    if len(core) >= syllable_width * 2 and len(core) % syllable_width == 0:
+                        syllable = core[:syllable_width]
+                        if all(
+                            core[offset:offset + syllable_width].lower() == syllable.lower()
+                            for offset in range(0, len(core), syllable_width)
+                        ):
+                            pieces = [syllable] * (len(core) // syllable_width)
+                            if punctuation:
+                                pieces[-1] += punctuation
+                            break
 
-        words.sort(key=lambda item: (item["start"], item["end"]))
-
-        # Build readable UI phrases from word timestamps. Split on natural
-        # pauses, at about 4.5 seconds, or after 9 words—never multi-minute spans.
-        phrase_chunks = []
-        current_words = []
-
-        def flush_phrase():
-            if not current_words:
-                return
-            phrase_chunks.append({
-                "text": " ".join(word["text"] for word in current_words).strip(),
-                "timestamp": [
-                    round(current_words[0]["start"], 3),
-                    round(current_words[-1]["end"], 3),
-                ],
-            })
-            current_words.clear()
-
-        for word in words:
-            if current_words:
-                pause = word["start"] - current_words[-1]["end"]
-                phrase_duration = word["end"] - current_words[0]["start"]
-                if pause >= 0.60 or phrase_duration >= 4.5 or len(current_words) >= 9:
-                    flush_phrase()
-            current_words.append(word)
-        flush_phrase()
-
-        # Preserve legacy segment chunks if the model could not provide word
-        # alignment, while exposing an empty words array so callers can detect it.
-        if not phrase_chunks:
-            for item in result.get("chunks", []) or []:
-                timestamp = item.get("timestamp") or (0.0, None)
-                phrase_chunks.append({
-                    "text": str(item.get("text") or "").strip(),
-                    "timestamp": [
-                        float(timestamp[0] or 0.0),
-                        float(timestamp[1]) if timestamp[1] is not None else None,
-                    ],
+            piece_duration = (raw_end - raw_start) / len(pieces)
+            for piece_index, piece in enumerate(pieces):
+                piece_start = raw_start + piece_index * piece_duration
+                piece_end = raw_end if piece_index == len(pieces) - 1 else raw_start + (piece_index + 1) * piece_duration
+                raw_occurrences.append({
+                    "text": piece,
+                    "raw_start": piece_start,
+                    "raw_end": piece_end,
+                    "source_index": source_index,
                 })
+
+        if not raw_occurrences:
+            raise RuntimeError(
+                "Whisper did not return usable word-level timestamps. "
+                "The audio was not assigned fabricated phrase-level timestamps; retry transcription."
+            )
+
+        # The ASR pipeline must return words in audio order. Do not silently sort
+        # a timestamp reset (for example, chunk-local 30-second offsets) into a
+        # misleading timeline.
+        for previous, current in zip(raw_occurrences, raw_occurrences[1:]):
+            if current["raw_start"] < previous["raw_start"] - 0.001:
+                raise RuntimeError(
+                    "Whisper word timestamps moved backwards. The audio may have been returned with chunk-local offsets; "
+                    "transcription was stopped rather than saving a scrambled lyric timeline."
+                )
+
+        # Group phrases after stable chronological ordering, using original acoustic gaps.
+        # Allocate the complete transcript span into contiguous, millisecond
+        # windows. This removes overlaps and timing gaps while preserving each
+        # occurrence's relative duration. Stable input order breaks exact ties,
+        # so "yeah yeah yeah" can never collapse into one timestamp.
+        raw_occurrences.sort(key=lambda word: (word["raw_start"], word["source_index"]))
+        # Rebuild phrase ranges after sorting, using the original acoustic pauses.
+        phrase_ranges = []
+        current_indices = []
+        for index, word in enumerate(raw_occurrences):
+            if current_indices:
+                previous = raw_occurrences[current_indices[-1]]
+                phrase_start = raw_occurrences[current_indices[0]]["raw_start"]
+                pause = word["raw_start"] - previous["raw_end"]
+                phrase_duration = word["raw_end"] - phrase_start
+                if pause >= 0.60 or phrase_duration >= 4.5 or len(current_indices) >= 9:
+                    phrase_ranges.append((current_indices[0], current_indices[-1] + 1))
+                    current_indices = []
+            current_indices.append(index)
+        if current_indices:
+            phrase_ranges.append((current_indices[0], current_indices[-1] + 1))
+
+        timeline_start_ms = round(min(word["raw_start"] for word in raw_occurrences) * 1000)
+        timeline_end_ms = round(max(word["raw_end"] for word in raw_occurrences) * 1000)
+        occurrence_count = len(raw_occurrences)
+        span_ms = timeline_end_ms - timeline_start_ms
+        minimum_window_ms = 10 if span_ms >= occurrence_count * 10 else 1
+        if span_ms < occurrence_count * minimum_window_ms:
+            raise RuntimeError(
+                "Whisper returned too many repeated word occurrences for the available timestamp precision. "
+                "Retry transcription with a clearer vocal track."
+            )
+
+        weights = [max(0.001, word["raw_end"] - word["raw_start"]) for word in raw_occurrences]
+        total_weight = sum(weights)
+        words = []
+        cursor_ms = timeline_start_ms
+        cumulative_weight = 0.0
+        for index, (word, weight) in enumerate(zip(raw_occurrences, weights)):
+            cumulative_weight += weight
+            if index == occurrence_count - 1:
+                boundary_ms = timeline_end_ms
+            else:
+                proposed_ms = timeline_start_ms + round(
+                    (timeline_end_ms - timeline_start_ms) * cumulative_weight / total_weight
+                )
+                latest_allowed_ms = timeline_end_ms - (occurrence_count - index - 1) * minimum_window_ms
+                boundary_ms = max(cursor_ms + minimum_window_ms, min(proposed_ms, latest_allowed_ms))
+            words.append({
+                "text": word["text"],
+                "start": round(cursor_ms / 1000, 3),
+                "end": round(boundary_ms / 1000, 3),
+            })
+            cursor_ms = boundary_ms
+
+        # Phrase timestamps are derived from their own word occurrences. Since
+        # the word timeline is contiguous, phrase windows are also sequential
+        # and cannot overlap or duplicate a boundary occurrence.
+        phrase_chunks = []
+        for first_index, after_last_index in phrase_ranges:
+            phrase_words = words[first_index:after_last_index]
+            if not phrase_words:
+                continue
+            phrase_chunks.append({
+                "text": " ".join(word["text"] for word in phrase_words).strip(),
+                "timestamp": [phrase_words[0]["start"], phrase_words[-1]["end"]],
+                "words": phrase_words,
+            })
 
         return {
             "text": str(result.get("text") or "").strip(),

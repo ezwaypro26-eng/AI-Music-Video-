@@ -32,5 +32,8 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Compile Modal Whisper timestamp worker
+        run: python -m py_compile modal/whisper_app.py
+
       - name: Compile Modal A2Vid worker
         run: python -m py_compile modal/ltx_a2vid_app.py
