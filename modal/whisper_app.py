@@ -121,7 +121,7 @@ class WhisperWorker:
                 punctuation_match = re.search(r"([.,!?;:]+)$", text)
                 punctuation = punctuation_match.group(1) if punctuation_match else ""
                 core = text[:-len(punctuation)] if punctuation else text
-                for syllable_width in (1, 2, 3):
+                for syllable_width in (1, 2, 3, 4):
                     if len(core) >= syllable_width * 2 and len(core) % syllable_width == 0:
                         syllable = core[:syllable_width]
                         if all(
