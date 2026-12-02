@@ -114,6 +114,24 @@ class WhisperWorker:
             pieces = [repeated.group(1)] * (len(re.findall(r"[-–—]", text)) + 1) if repeated else [text]
             if repeated and repeated.group(2):
                 pieces[-1] += repeated.group(2)
+            elif not repeated:
+                # Some rapid ad-libs are emitted as one unhyphenated token
+                # ("hahaha", "ohohoh"). Split only exact repeated 1-3 letter
+                # syllable patterns; ordinary words remain untouched.
+                punctuation_match = re.search(r"([.,!?;:]+)$", text)
+                punctuation = punctuation_match.group(1) if punctuation_match else ""
+                core = text[:-len(punctuation)] if punctuation else text
+                for syllable_width in (1, 2, 3):
+                    if len(core) >= syllable_width * 2 and len(core) % syllable_width == 0:
+                        syllable = core[:syllable_width]
+                        if all(
+                            core[offset:offset + syllable_width].lower() == syllable.lower()
+                            for offset in range(0, len(core), syllable_width)
+                        ):
+                            pieces = [syllable] * (len(core) // syllable_width)
+                            if punctuation:
+                                pieces[-1] += punctuation
+                            break
 
             piece_duration = (raw_end - raw_start) / len(pieces)
             for piece_index, piece in enumerate(pieces):
