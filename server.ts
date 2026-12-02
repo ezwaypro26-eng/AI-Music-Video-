@@ -546,15 +546,25 @@ async function saveScenePngFromModalFlux(params: {
   const projectDir = path.join(PROJECTS_DIR, params.projectId);
   fs.mkdirSync(projectDir, { recursive: true });
   const targetPngPath = path.join(projectDir, `scene_${params.orderIndex}.png`);
-  await generateImageWithModalFlux({
-    model: params.model,
-    prompt: params.prompt,
-    aspectRatio: params.aspectRatio,
-    referenceImagePath: params.referenceImagePath,
-    targetAbsPath: targetPngPath,
-  });
-  await mirrorPublicAssetToSupabase(`/projects/${params.projectId}/scene_${params.orderIndex}.png`);
-  return `/projects/${params.projectId}/scene_${params.orderIndex}.png`;
+  const temporaryPngPath = `${targetPngPath}.${crypto.randomUUID()}.tmp`;
+  const publicImagePath = `/projects/${params.projectId}/scene_${params.orderIndex}.png`;
+  try {
+    await generateImageWithModalFlux({
+      model: params.model, prompt: params.prompt, aspectRatio: params.aspectRatio,
+      referenceImagePath: params.referenceImagePath, targetAbsPath: temporaryPngPath,
+    });
+    const generated = await fs.promises.stat(temporaryPngPath);
+    if (!generated.isFile() || generated.size < 1024) throw new Error(`FLUX did not produce a complete keyframe for Shot ${params.orderIndex + 1}.`);
+    await fs.promises.rename(temporaryPngPath, targetPngPath);
+    const saved = await fs.promises.stat(targetPngPath);
+    if (!saved.isFile() || saved.size < 1024) throw new Error(`The generated keyframe for Shot ${params.orderIndex + 1} was not saved correctly.`);
+    await mirrorPublicAssetToSupabase(publicImagePath);
+    return publicImagePath;
+  } catch (error) {
+    await fs.promises.rm(temporaryPngPath, { force: true }).catch(() => undefined);
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`Could not save and persist FLUX keyframe for Shot ${params.orderIndex + 1}: ${detail}`);
+  }
 }
 
 async function generateSceneKeyframeWithFlux(params: {
@@ -2371,6 +2381,14 @@ app.post("/api/scenes/:id/generate-image", async (req: Request, res: Response) =
       legacyArtist: scene.project.character,
     });
 
+    const generatedImageAbsPath = path.resolve(PUBLIC_DIR, String(imagePath).replace(/^\/+/, ""));
+    if (!generatedImageAbsPath.startsWith(path.resolve(PUBLIC_DIR) + path.sep)) {
+      throw new Error("Generated keyframe path is outside the public media directory.");
+    }
+    const generatedImageStat = await fs.promises.stat(generatedImageAbsPath).catch(() => null);
+    if (!generatedImageStat?.isFile() || generatedImageStat.size < 1024) {
+      throw new Error(`FLUX keyframe for Shot ${scene.orderIndex + 1} is missing or incomplete after generation.`);
+    }
     const updated = await prisma.scene.update({
       where: { id },
       data: { imagePath, status: "ready" },
@@ -2729,6 +2747,33 @@ async function runRenderPipeline(
   }
 }
 
+function getLocalKeyframeAbsolutePath(imagePath: string | null | undefined): string | null {
+  if (!imagePath) return null;
+  const normalized = String(imagePath).trim();
+  if (/^https?:\/\//i.test(normalized)) return null;
+  const relativePath = normalized.replace(/^\/+/, "").replace(/\\/g, "/");
+  if (!relativePath || relativePath.split("/").includes("..")) return null;
+  const absolutePath = path.resolve(PUBLIC_DIR, relativePath);
+  return absolutePath.startsWith(path.resolve(PUBLIC_DIR) + path.sep) ? absolutePath : null;
+}
+
+async function getMissingProjectKeyframes(scenes: Array<{ id: string; orderIndex: number; imagePath: string | null; lyricSegment?: string }>) {
+  const missing = [];
+  for (const scene of scenes) {
+    const absolutePath = getLocalKeyframeAbsolutePath(scene.imagePath);
+    if (absolutePath && scene.imagePath) {
+      try { await restorePublicAssetFromSupabase(scene.imagePath); }
+      catch (error) { console.warn(`Could not restore keyframe for Shot ${scene.orderIndex + 1}:`, error instanceof Error ? error.message : error); }
+      try {
+        const stat = await fs.promises.stat(absolutePath);
+        if (stat.isFile() && stat.size >= 1024) continue;
+      } catch { /* missing/unreadable keyframe is reported below */ }
+    }
+    missing.push({ id: scene.id, shotNumber: scene.orderIndex + 1, label: scene.lyricSegment?.trim().slice(0, 100) || `Shot ${scene.orderIndex + 1}` });
+  }
+  return missing;
+}
+
 app.post("/api/projects/:id/render", async (req: Request, res: Response) => {
   const id = String(req.params.id);
 
@@ -2752,40 +2797,25 @@ app.post("/api/projects/:id/render", async (req: Request, res: Response) => {
       return;
     }
 
-    for (const scene of project.scenes) if (scene.imagePath) await restorePublicAssetFromSupabase(scene.imagePath);
+    if (project.scenes.length === 0) {
+      res.status(400).json({ error: "There are no storyboard scenes to render. Generate the storyboard first." });
+      return;
+    }
+
+    const missingKeyframes = await getMissingProjectKeyframes(project.scenes);
+    if (missingKeyframes.length > 0) {
+      const missingList = missingKeyframes.map((scene) => `Shot ${String(scene.shotNumber).padStart(2, "0")} — ${scene.label}`).join("; ");
+      res.status(409).json({
+        error: `Render not started. ${missingKeyframes.length} of ${project.scenes.length} scenes are missing a saved keyframe image: ${missingList}. Generate or upload these keyframes, then try rendering again.`,
+        missingScenes: missingKeyframes,
+        missingSceneIds: missingKeyframes.map((scene) => scene.id),
+        missingShotNumbers: missingKeyframes.map((scene) => scene.shotNumber),
+      });
+      return;
+    }
+    const readyScenes = project.scenes;
     if (project.audioPath) await restorePublicAssetFromSupabase(project.audioPath);
     if (project.vocalStemPath) await restorePublicAssetFromSupabase(project.vocalStemPath);
-    const readyScenes = project.scenes.filter((s) => Boolean(s.imagePath));
-    if (readyScenes.length === 0) {
-      res.status(400).json({
-        error: "No keyframe images are ready. Generate or upload scene images before rendering.",
-      });
-      return;
-    }
-    const missingKeyframes = project.scenes.filter((scene) => {
-      if (!scene.imagePath) return true;
-      const imagePath = String(scene.imagePath);
-      if (imagePath.startsWith("http://") || imagePath.startsWith("https://")) return false;
-      const absolutePath = path.join(PUBLIC_DIR, imagePath.replace(/^\/+/, ""));
-      return !fs.existsSync(absolutePath);
-    });
-    if (missingKeyframes.length > 0) {
-      const shotNumbers = missingKeyframes
-        .map((scene) => String(scene.orderIndex + 1).padStart(2, "0"))
-        .join(", ");
-      res.status(409).json({
-        error: `Rendering stopped: ${missingKeyframes.length} of ${project.scenes.length} storyboard shots have missing keyframe images (shots ${shotNumbers}). Restore or regenerate those frames before rendering.`,
-        missingSceneIds: missingKeyframes.map((scene) => scene.id),
-        missingShotNumbers: missingKeyframes.map((scene) => scene.orderIndex + 1),
-      });
-      return;
-    }
-    if (readyScenes.length !== project.scenes.length) {
-      res.status(409).json({
-        error: "Rendering stopped because some storyboard shots are still pending keyframes. Generate every keyframe before rendering.",
-      });
-      return;
-    }
     if (!getModalLipsyncConfig() && readyScenes.some((scene) => scene.shotType === "lipsync")) {
       res.status(400).json({ error: "LTX-2.5 A2Vid is not connected. Add MODAL_LTX_A2V_URL and MODAL_LTX_A2V_API_TOKEN in Render." });
       return;
