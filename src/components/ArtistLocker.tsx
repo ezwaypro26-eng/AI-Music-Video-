@@ -503,6 +503,7 @@ export const ArtistLocker: React.FC<ArtistLockerProps> = ({
                     <button
                       type="button"
                       aria-label={`Delete ${char.name}`}
+                      title={`Delete ${char.name}`}
                       onClick={() => setConfirmDeleteId(char.id)}
                       className="min-h-[44px] min-w-[44px] rounded-xl bg-zinc-950 hover:bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-red-400 transition-colors flex items-center justify-center shrink-0"
                     >
