@@ -11,6 +11,7 @@ import multer from "multer";
 import { PrismaClient } from "@prisma/client";
 import { GoogleGenAI } from "@google/genai";
 import OpenAI from "openai";
+import { getVideoStyle, normalizeVideoStyle } from "./src/lib/videoStyles";
 
 const execFileAsync = promisify(execFile);
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -1023,6 +1024,7 @@ app.post("/api/projects", async (req: Request, res: Response) => {
         concept,
         aspectRatio,
         videoType,
+        visualStyle: normalizeVideoStyle(req.body?.visualStyle),
         rawLyrics,
         characterId,
         castMembers: { create: castMembers },
@@ -1054,6 +1056,7 @@ app.patch("/api/projects/:id", async (req: Request, res: Response) => {
     if (req.body?.videoType !== undefined) {
       data.videoType = normalizeVideoType(req.body.videoType);
     }
+    if (req.body?.visualStyle !== undefined) data.visualStyle = normalizeVideoStyle(req.body.visualStyle);
     if (req.body?.rawLyrics !== undefined) data.rawLyrics = String(req.body.rawLyrics);
     if (req.body?.lyricsJson !== undefined) data.lyricsJson = String(req.body.lyricsJson);
     if (req.body?.characterId !== undefined) data.characterId = req.body.characterId ? String(req.body.characterId) : null;
@@ -1558,6 +1561,7 @@ app.post("/api/projects/:id/generate-storyboard", async (req: Request, res: Resp
       req.body?.videoType !== undefined
         ? normalizeVideoType(req.body.videoType)
         : normalizeVideoType(existingProject.videoType);
+    const nextVisualStyle = normalizeVideoStyle(req.body?.visualStyle ?? existingProject.visualStyle);
     const nextCastMembers = req.body?.castMembers !== undefined
       ? normalizeCastInput(req.body.castMembers, req.body?.characterId)
       : (existingProject.castMembers || []).map((entry: any) => ({
@@ -1577,6 +1581,7 @@ app.post("/api/projects/:id/generate-storyboard", async (req: Request, res: Resp
         rawLyrics,
         aspectRatio: nextAspectRatio,
         videoType: nextVideoType,
+        visualStyle: nextVisualStyle,
         characterId: nextCharacterId,
         castMembers: { deleteMany: {}, create: nextCastMembers },
       },
@@ -1716,6 +1721,8 @@ app.post("/api/projects/:id/generate-storyboard", async (req: Request, res: Resp
       ? { ...castProfiles[0], visualPrompt: castProfiles[0].physicalDescription }
       : { name: "Lead Vocalist", visualPrompt: "Expressive performing singer in stylish evening wardrobe" };
 
+    const visualStylePreset = getVideoStyle(nextVisualStyle);
+    const visualStyleGuidance = "Visual aesthetic: " + visualStylePreset.name + ". " + visualStylePreset.description + " Best for: " + visualStylePreset.bestFor + ". Apply these modifiers consistently: " + visualStylePreset.modifiers + ". The user's concrete visual concept and lyric-specific actions remain the story authority; the style must not replace requested subjects, settings, characters, or events.";
     const styleGuidance = MUSIC_VIDEO_TYPE_DIRECTIONS[nextVideoType];
 
     const shotWindowsByWindow = windows.map((win) => {
@@ -1753,6 +1760,7 @@ app.post("/api/projects/:id/generate-storyboard", async (req: Request, res: Resp
 
         const systemPrompt = `You are an award-winning, bold music-video cinematographer and lyric-first visual storyteller directing Act ${win.index + 1} of ${windows.length} (${win.start}s-${win.end}s of a ${songDurationSec}s song).
 ${styleGuidance}
+${visualStyleGuidance}
 
 DIRECTOR'S BRIEF
 Create exactly ${targetShots} shots. The supplied shotWindows are authoritative: use each shot's exact startSec, endSec, and lyricSegment. They are consecutive, cover the complete act, and have no gaps.
@@ -1988,7 +1996,7 @@ app.post("/api/projects/:id/generate-keyframes", async (req: Request, res: Respo
         projectId: project.id,
         orderIndex: scene.orderIndex,
         aspectRatio: project.aspectRatio,
-        imagePrompt: scene.imagePrompt,
+        imagePrompt: scene.imagePrompt + ". " + getVideoStyle(project.visualStyle).modifiers,
         lyricSegment: scene.lyricSegment,
         castMembers: project.castMembers || [],
         castArtistIds: scene.castArtistIds || "[]",
@@ -2371,7 +2379,7 @@ async function runRenderPipeline(
           if (fs.existsSync(baseLipsyncVideoAbs)) fs.unlinkSync(baseLipsyncVideoAbs);
         } else {
           const motionPrompt =
-            s.motionPrompt || "Smooth cinematic camera movement, atmospheric 35mm music video motion";
+            (s.motionPrompt || "Smooth cinematic camera movement, atmospheric music video motion") + ". " + getVideoStyle(project.visualStyle).modifiers;
           const ratioArg: "9:16" | "1:1" | "16:9" =
             project.aspectRatio === "9:16"
               ? "9:16"
