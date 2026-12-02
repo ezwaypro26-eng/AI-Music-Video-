@@ -28,6 +28,7 @@ model Project {
   concept        String     @default("")
   aspectRatio    String     @default("16:9")
   videoType      String     @default("narrative")
+  visualStyle    String     @default("anamorphic-blockbuster")
   rawLyrics      String     @default("")
   lyricsJson     String     @default("[]")
   audioPath      String?
