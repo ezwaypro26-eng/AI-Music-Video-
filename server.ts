@@ -1241,7 +1241,19 @@ app.post("/api/projects/:id/analyze-audio", uploadAudioTrack.single("file"), asy
           words,
         };
       })
-      .filter((seg) => seg.text.length > 0);
+      .filter((seg) => seg.text.length > 0)
+      // Some Whisper responses repeat an entire chunk with the same time range.
+      // Remove exact duplicates before exposing the lyric timeline to the UI.
+      .filter((segment, index, all) => {
+        if (index === 0) return true;
+        const previous = all[index - 1];
+        return !(
+          segment.startSec === previous.startSec &&
+          segment.endSec === previous.endSec &&
+          segment.text.toLowerCase() === previous.text.toLowerCase()
+        );
+      })
+      .map((segment, index) => ({ ...segment, orderIndex: index }));
 
     if (segments.length === 0 && whisperData.text) {
       segments.push({
