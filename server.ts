@@ -73,7 +73,7 @@ const uploadAudioTrack = multer({
 });
 
 function getModalLipsyncConfig(): { url: string; token: string } | null {
-  const url = process.env.MODAL_LTX_A2V_URL?.trim().replace(/\\/+$/, "");
+  const url = process.env.MODAL_LTX_A2V_URL?.trim().replace(/\/+$/, "");
   const token = process.env.MODAL_LTX_A2V_API_TOKEN?.trim();
   return url && token ? { url, token } : null;
 }
