@@ -1,0 +1,36 @@
+name: Validate LTX A2Vid migration
+
+on:
+  push:
+    branches:
+      - feat/ltx-a2vid-lipsync
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install app dependencies
+        run: bun install
+
+      - name: Lint and type-check app
+        run: bun run lint
+
+      - name: Build app
+        run: bun run build
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Compile Modal A2Vid worker
+        run: python -m py_compile modal/ltx_a2vid_app.py
