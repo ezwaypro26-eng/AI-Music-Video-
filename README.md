@@ -1,94 +1,69 @@
 # AI Music Creator
 
-This repository contains the existing AI music-video app. The goal of the provider migration is to keep the current screens, scene workflow, inputs, outputs, and FFmpeg assembly unchanged while moving model execution to Hugging Face models hosted on Modal.
+This repository contains the existing AI music-video app. The provider migration keeps the current screens, scene workflow, inputs, outputs, and FFmpeg assembly unchanged while running model services on Modal.
 
 ## Model and provider map
 
 | App function | Model / provider target | Current integration status |
 |---|---|---|
-| Artist portraits and regular scene images | Hugging Face `black-forest-labs/FLUX.1-dev`, hosted on Modal | Modal service code exists in `modal/flux_image_app.py`; deployment and live test must be confirmed. |
+| Artist portraits and regular scene images | Hugging Face `black-forest-labs/FLUX.1-dev`, hosted on Modal | `modal/flux_image_app.py`; deployment and live test must be confirmed. |
 | Character-consistent scene images | Hugging Face `black-forest-labs/FLUX.1-Kontext-dev`, hosted on Modal | Uses the same Modal FLUX service; deployment and live test must be confirmed. |
-| Song transcription and timestamped lyrics | Hugging Face `openai/whisper-large-v3`, hosted on Modal | Modal service code exists in `modal/whisper_app.py`; deployment and live test must be confirmed. |
-| Vocal separation | Demucs v4 `htdemucs`, hosted on Modal | Modal service code exists in `modal/demucs_app.py`; deployment and live test must be confirmed. |
-| B-roll image-to-video | Hugging Face `Lightricks/LTX-2.5-Diffusers`, hosted on Modal | Modal service code exists in `modal/ltx_app.py`; deployment and live test must be confirmed. |
-| Audio-conditioned performance / lip-sync shots | Lightricks LTX-2.5 `A2VidPipelineTwoStage`, hosted on Modal | New worker is in `modal/ltx_a2vid_app.py`; deployment and a real render are still required. Existing MuseTalk files are retained temporarily as rollback only and are no longer called by the app render route. |
+| Song transcription and timestamped lyrics | Hugging Face `openai/whisper-large-v3`, hosted on Modal | `modal/whisper_app.py`; deployment and live test must be confirmed. |
+| Vocal separation | Demucs v4 `htdemucs`, hosted on Modal | `modal/demucs_app.py`; deployment and live test must be confirmed. |
+| B-roll image-to-video | Hugging Face `Lightricks/LTX-2.5-Diffusers`, hosted on Modal | Existing `modal/ltx_app.py`; this path is unchanged. |
+| Audio-conditioned performance / lip-sync shots | Lightricks LTX-2.5 `A2VidPipelineTwoStage`, hosted on Modal | New worker: `modal/ltx_a2vid_app.py`. Deployment and a real render are still required. MuseTalk files remain temporarily as rollback only; the app render path no longer calls them. |
 | Storyboard / AI Director | OpenAI `gpt-4o` and Gemini | Existing integrations; not part of this Modal deployment workflow. |
 
-**Important:** A model file existing in the repository does not mean its Modal service is deployed or working. Confirm each deployment and run an actual app test before treating it as live. LTX A2Vid is a distinct two-stage pipeline and needs access to the gated LTX-2.5 weights.
+**Important:** A file in the repository does not mean its Modal service is deployed or working. LTX A2Vid is a separate two-stage pipeline and needs access to the gated LTX-2.5 weights. Audio-conditioned generation does not guarantee phoneme-perfect lip-sync.
 
-## Modal secret setup
+## Modal secrets
 
-In the Modal workspace, create or keep a Secret named `huggingface-secret` with these keys:
+In the Modal workspace, create or keep a Secret named `huggingface-secret` with:
 
-- `HF_TOKEN` — Hugging Face access token used to download model files.
-- `APP_API_TOKEN` — a long random shared token used to protect the app-facing Modal endpoints.
+- `HF_TOKEN` — Hugging Face token with access to the LTX-2.5 model repository.
+- `APP_API_TOKEN` — long random shared token protecting the app-facing Modal endpoints.
 
-Use the same `APP_API_TOKEN` value in the app host environment variables whose names end in `_API_TOKEN`. Do not commit either secret, put secret values in this README, or paste them into chat.
+Use the same `APP_API_TOKEN` value in Render variables whose names end in `_API_TOKEN`. Do not commit either secret.
 
-For GitHub Actions deployment, add a matching Modal API token pair to the repository's **Settings → Secrets and variables → Actions**:
+For GitHub Actions deployment, add `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET` under repository **Settings → Secrets and variables → Actions**.
 
-- `MODAL_TOKEN_ID`
-- `MODAL_TOKEN_SECRET`
+## Deploy the existing services
 
-These are Modal deployment credentials, not the Hugging Face token and not `APP_API_TOKEN`.
+The existing workflow `.github/workflows/deploy-modal-ltx.yml` deploys Demucs, Whisper, B-roll LTX, and FLUX. It does not deploy A2Vid.
 
-## Deploy from Terminal (Mac)
+## Deploy LTX-2.5 A2Vid
 
-Run these commands from the repository's root folder. This uses your existing Modal CLI login; do not run `modal setup` again.
+The separate workflow `.github/workflows/deploy-modal-ltx-a2vid.yml` is manual. After reviewing and merging the worker, open GitHub **Actions**, choose **Deploy LTX-2.5 A2Vid lip-sync service**, and run it. The final step prints `MODAL_LTX_A2V_URL`.
 
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip modal fastapi
-```
+The worker downloads the official split LTX-2.5 assets into its persistent Modal Volume on first inference. The full 22B development transformer and related assets require substantial download time, storage, system RAM, and GPU time. The worker currently limits each vocal slice to 12 seconds; longer performances must be divided into shorter shots.
 
-Check the Modal Python files, then deploy the existing image, transcription, vocal separation, and B-roll services. Deploy LTX A2Vid separately using its manual workflow after the A2Vid worker is reviewed:
+## Connect services in Render
 
-```bash
-python -m py_compile modal/demucs_app.py modal/whisper_app.py modal/ltx_app.py modal/flux_image_app.py modal/ltx_a2vid_app.py
+Add the appropriate deployed URLs and the shared Modal `APP_API_TOKEN`:
 
-modal deploy modal/demucs_app.py
-modal deploy modal/whisper_app.py
-modal deploy modal/ltx_app.py
-modal deploy modal/flux_image_app.py
-modal deploy modal/musetalk_app.py
-```
-
-Each `modal deploy` command prints the deployed web endpoint. Copy each URL from the successful deployment output. The first model request may take longer because the GPU container downloads model weights into its persistent Modal Volume.
-
-To deploy only one service later, run its matching command from the repository root, for example:
-
-```bash
-modal deploy modal/whisper_app.py
-```
-
-## Deploy through GitHub Actions
-
-The workflow file is `.github/workflows/deploy-modal-ltx.yml`. It runs the app lint/build checks, checks Modal Python syntax, then deploys Demucs, Whisper, LTX, and FLUX in that order.
-
-1. Confirm `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET` are set in GitHub Actions secrets.
-2. Open the repository's **Actions** tab.
-3. Select **Deploy Demucs, LTX-2.5 and FLUX to Modal**.
-4. Choose **Run workflow** if it is not already triggered by a push to `main`.
-5. Open the run and inspect the deploy steps. The final step prints the four Modal service URLs.
-
-The existing workflow deploys the B-roll and supporting services; it does not deploy A2Vid or prove that model inference works. Use the separate **Deploy LTX-2.5 A2Vid lip-sync service** workflow only after reviewing the A2Vid worker. Run an actual app test after connecting the URL.
-
-## Connect the deployed services to the app
-
-Add these variables to the app host's environment settings (for example, the app's Render environment). Use the URL printed for each deployed Modal service. For every `*_API_TOKEN` value below, use the same `APP_API_TOKEN` stored in the Modal `huggingface-secret`.
-
-| App environment variable | Value |
+| Render variable | Value |
 |---|---|
 | `MODAL_DEMUCS_URL` | Deployed Demucs web URL |
 | `MODAL_DEMUCS_API_TOKEN` | Modal `APP_API_TOKEN` |
 | `MODAL_WHISPER_URL` | Deployed Whisper web URL |
 | `MODAL_WHISPER_API_TOKEN` | Modal `APP_API_TOKEN` |
-| `MODAL_LTX_URL` | Deployed LTX web URL |
+| `MODAL_LTX_URL` | Existing B-roll LTX web URL |
 | `MODAL_LTX_API_TOKEN` | Modal `APP_API_TOKEN` |
 | `MODAL_FLUX_URL` | Deployed FLUX web URL |
 | `MODAL_FLUX_API_TOKEN` | Modal `APP_API_TOKEN` |
-| `MODAL_LIPSYNC_URL` | Deployed MuseTalk web URL |
-| `MODAL_LIPSYNC_API_TOKEN` | Modal `APP_API_TOKEN` |
+| `MODAL_LTX_A2V_URL` | Deployed A2Vid web URL |
+| `MODAL_LTX_A2V_API_TOKEN` | Modal `APP_API_TOKEN` |
 
-Add `MODAL_LTX_A2V_URL` using the web URL printed by the A2Vid deployment workflow and `MODAL_LTX_A2V_API_TOKEN` using the same `APP_API_TOKEN` stored in the Modal `huggingface-secret`. Save the Render environment changes and restart the app. The A2Vid path is not considered live until a real close-up performance render passes.
+Save the Render environment changes and restart the app. Do not treat A2Vid as live until a real close-up performance render passes.
+
+## Cost and runtime notes
+
+- GPU work runs on Modal; Hugging Face is the model source, not the GPU host.
+- Modal GPU usage can incur charges while jobs run. Scale-down settings reduce idle runtime but do not make inference free.
+- Model caches are stored in Modal Volumes to reduce repeated downloads.
+- The A2Vid service uses an A100 80 GB and CPU offload; its first model download and inference can take considerable time.
+- Deployment and health checks are not substitutes for real image generation, transcription, vocal separation, B-roll, and performance-render tests.
+
+## App workflow preservation
+
+The provider migration changes model connections only. Keep the existing UI, app flow, scene organization, storyboard process, timing data, B-roll path, and FFmpeg final assembly intact. The final soundtrack continues to use the project's original audio assembly.
