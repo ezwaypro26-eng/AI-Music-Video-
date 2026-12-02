@@ -73,42 +73,44 @@ const uploadAudioTrack = multer({
 });
 
 function getModalLipsyncConfig(): { url: string; token: string } | null {
-  const url = process.env.MODAL_LIPSYNC_URL?.trim().replace(/\/+$/, "");
-  const token = process.env.MODAL_LIPSYNC_API_TOKEN?.trim();
+  const url = process.env.MODAL_LTX_A2V_URL?.trim().replace(/\\/+$/, "");
+  const token = process.env.MODAL_LTX_A2V_API_TOKEN?.trim();
   return url && token ? { url, token } : null;
 }
 
-async function runMuseTalkWithModal(videoPath: string, audioPath: string, outputPath: string, shot: number): Promise<void> {
+async function runLtxA2VidWithModal(
+  imagePath: string, audioPath: string, prompt: string, aspectRatio: string, outputPath: string, shot: number
+): Promise<void> {
   const cfg = getModalLipsyncConfig();
-  if (!cfg) throw new Error("Modal MuseTalk is not connected. Configure MODAL_LIPSYNC_URL and MODAL_LIPSYNC_API_TOKEN in Render.");
+  if (!cfg) throw new Error("LTX-2.5 A2Vid is not connected. Configure MODAL_LTX_A2V_URL and MODAL_LTX_A2V_API_TOKEN in Render.");
+  if (!fs.existsSync(imagePath) || !fs.existsSync(audioPath)) throw new Error(`LTX A2Vid is missing the reference image or vocal slice for Shot ${shot}.`);
   const submitted = await fetch(`${cfg.url}/submit`, {
     method: "POST",
     headers: { authorization: `Bearer ${cfg.token}`, "content-type": "application/json" },
     body: JSON.stringify({
-      video_base64: fs.readFileSync(videoPath).toString("base64"),
+      image_base64: fs.readFileSync(imagePath).toString("base64"),
       audio_base64: fs.readFileSync(audioPath).toString("base64"),
+      prompt, aspect_ratio: aspectRatio, seed: 4200 + shot,
     }),
   });
-  if (!submitted.ok) throw new Error(`MuseTalk submit failed for Shot ${shot}: ${(await submitted.text()).slice(0, 500)}`);
+  if (!submitted.ok) throw new Error(`LTX A2Vid submit failed for Shot ${shot}: ${(await submitted.text()).slice(0, 600)}`);
   const { call_id } = await submitted.json() as { call_id?: string };
-  if (!call_id) throw new Error("MuseTalk did not return a job ID.");
-  const deadline = Date.now() + 30 * 60 * 1000;
+  if (!call_id) throw new Error("LTX A2Vid did not return a generation job ID.");
+  const deadline = Date.now() + 55 * 60 * 1000;
   while (Date.now() < deadline) {
-    const response = await fetch(`${cfg.url}/result/${encodeURIComponent(call_id)}`, {
-      headers: { authorization: `Bearer ${cfg.token}` },
-    });
-    if (!response.ok) throw new Error(`MuseTalk failed for Shot ${shot}: ${(await response.text()).slice(0, 700)}`);
+    const response = await fetch(`${cfg.url}/result/${encodeURIComponent(call_id)}`, { headers: { authorization: `Bearer ${cfg.token}` } });
+    if (!response.ok) throw new Error(`LTX A2Vid failed for Shot ${shot}: ${(await response.text()).slice(0, 700)}`);
     if ((response.headers.get("content-type") || "").includes("video/mp4")) {
       const bytes = Buffer.from(await response.arrayBuffer());
-      if (bytes.length < 1024) throw new Error("MuseTalk returned an empty video.");
+      if (bytes.length < 1024) throw new Error("LTX A2Vid returned an empty video.");
       fs.writeFileSync(outputPath, bytes);
       return;
     }
     const status = await response.json() as { status?: string; detail?: string };
-    if (status.status === "failed") throw new Error(status.detail || "MuseTalk lip-sync failed.");
-    await new Promise(resolve => setTimeout(resolve, 3000));
+    if (status.status === "failed") throw new Error(status.detail || `LTX A2Vid failed for Shot ${shot}.`);
+    await new Promise(resolve => setTimeout(resolve, 5000));
   }
-  throw new Error(`MuseTalk timed out for Shot ${shot}.`);
+  throw new Error(`LTX A2Vid timed out for Shot ${shot}. Check the Modal app logs.`);
 }
 
 function getModalLtxConfig(): { url: string; token: string } | null {
@@ -597,7 +599,7 @@ async function warmModalServices(): Promise<void> {
   await Promise.allSettled([
     pingModalWarmup("FLUX", process.env.MODAL_FLUX_URL, process.env.MODAL_FLUX_API_TOKEN),
     pingModalWarmup("LTX-2.5", process.env.MODAL_LTX_URL, process.env.MODAL_LTX_API_TOKEN),
-    pingModalWarmup("MuseTalk", process.env.MODAL_LIPSYNC_URL, process.env.MODAL_LIPSYNC_API_TOKEN),
+    pingModalWarmup("LTX A2Vid", process.env.MODAL_LTX_A2V_URL, process.env.MODAL_LTX_A2V_API_TOKEN),
   ]);
 }
 
@@ -2331,52 +2333,21 @@ async function runRenderPipeline(
 
       try {
         if (s.shotType === "lipsync") {
-          if (!getModalLipsyncConfig()) throw new Error("Modal MuseTalk is not connected. Configure MODAL_LIPSYNC_URL and MODAL_LIPSYNC_API_TOKEN in Render.");
-          if (!lipsyncAudioSourceAbs) {
-            throw new Error(
-              `Shot ${shotNum} is marked 'lipsync', but vocals.wav / song.mp3 was not found.`
-            );
-          }
-
+          if (!getModalLipsyncConfig()) throw new Error("LTX-2.5 A2Vid is not connected. Configure MODAL_LTX_A2V_URL and MODAL_LTX_A2V_API_TOKEN in Render.");
+          if (!lipsyncAudioSourceAbs) throw new Error(`Shot ${shotNum} is marked 'lipsync', but vocals.wav / song.mp3 was not found.`);
           job.scenes[s.id] = {
-            orderIndex: s.orderIndex,
-            shotType: s.shotType,
-            state: "rendering",
-            label: "Slicing vocals.wav & running MuseTalk lip-sync...",
+            orderIndex: s.orderIndex, shotType: s.shotType, state: "rendering",
+            label: "Generating audio-conditioned LTX-2.5 performance...",
           };
-
           const vocalSliceAbs = vocalSlices.get(s.orderIndex);
-          if (!vocalSliceAbs || !fs.existsSync(vocalSliceAbs)) {
-            throw new Error(`Pre-sliced vocal audio for Shot ${shotNum} is missing.`);
-          }
-
-          // Preserve the existing still-image-to-video input before lip-sync.
-          const baseLipsyncVideoAbs = path.join(projectDir, `base_lipsync_${s.orderIndex}.mp4`);
-          const vfBase = `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},format=yuv420p`;
-
-          await execFileAsync("ffmpeg", [
-            "-y",
-            "-framerate",
-            String(fps),
-            "-loop",
-            "1",
-            "-i",
-            srcImgAbs,
-            "-vf",
-            vfBase,
-            "-t",
-            String(duration),
-            "-c:v",
-            "libx264",
-            "-preset",
-            "ultrafast",
-            "-pix_fmt",
-            "yuv420p",
-            baseLipsyncVideoAbs,
-          ]);
-
-          await runMuseTalkWithModal(baseLipsyncVideoAbs, vocalSliceAbs, rawClipAbs, shotNum);
-          if (fs.existsSync(baseLipsyncVideoAbs)) fs.unlinkSync(baseLipsyncVideoAbs);
+          if (!vocalSliceAbs || !fs.existsSync(vocalSliceAbs)) throw new Error(`Pre-sliced vocal audio for Shot ${shotNum} is missing.`);
+          const ratioArg: "9:16" | "1:1" | "16:9" =
+            project.aspectRatio === "9:16" ? "9:16" : project.aspectRatio === "1:1" ? "1:1" : "16:9";
+          const a2vPrompt =
+            (s.motionPrompt || "A cinematic close-up performance of the singer, natural expressive mouth movement while singing, subtle head movement, preserve the face and identity from the reference image") +
+            ". " + getVideoStyle(project.visualStyle).modifiers +
+            " Keep the same singer identity and facial features from the reference image. The supplied vocal audio drives the performance.";
+          await runLtxA2VidWithModal(srcImgAbs, vocalSliceAbs, a2vPrompt, ratioArg, rawClipAbs, shotNum);
         } else {
           const motionPrompt =
             (s.motionPrompt || "Smooth cinematic camera movement, atmospheric music video motion") + ". " + getVideoStyle(project.visualStyle).modifiers;
