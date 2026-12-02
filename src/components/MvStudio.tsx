@@ -1463,6 +1463,7 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                     <button
                       type="button"
                       aria-label="Delete project"
+                      title="Delete project"
                       onClick={() => setConfirmDeleteProj(true)}
                       className="min-h-[44px] min-w-[44px] rounded-xl bg-zinc-950 hover:bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-red-400 transition-colors flex items-center justify-center"
                     >
@@ -2225,6 +2226,7 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                             <button
                               type="button"
                               aria-label={`Delete shot ${scene.orderIndex + 1}`}
+                              title={`Delete shot ${scene.orderIndex + 1}`}
                               onClick={() => handleDeleteScene(scene.id)}
                               disabled={Boolean(busy)}
                               className="min-h-[40px] min-w-[40px] rounded-lg bg-zinc-950 hover:bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-red-400 flex items-center justify-center"
