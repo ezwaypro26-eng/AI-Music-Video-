@@ -31,7 +31,7 @@ image = (
     .pip_install("uv")
     .run_commands(
         "git clone --depth 1 https://github.com/Lightricks/LTX-2.git /opt/LTX-2",
-        "cd /opt/LTX-2 && uv sync --frozen --no-dev",
+        "cd /opt/LTX-2 && uv sync --no-dev",
     )
     .env({
         "HF_HOME": str(CACHE_DIR / "hf"),
