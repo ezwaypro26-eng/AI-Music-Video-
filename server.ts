@@ -1208,9 +1208,21 @@ app.post("/api/projects/:id/analyze-audio", uploadAudioTrack.single("file"), asy
       .map((word) => ({
         ...word,
         startSec: Number(Math.max(0, word.startSec).toFixed(3)),
-        endSec: Number(Math.max(word.startSec + 0.01, word.endSec).toFixed(3)),
+        endSec: Number(Math.max(Math.max(0, word.startSec) + 0.01, word.endSec).toFixed(3)),
       }))
-      .sort((a, b) => a.startSec - b.startSec);
+      .sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec)
+      // Whisper occasionally repeats the same token at the exact same
+      // timestamp. Collapse only exact duplicate token/time records; preserve
+      // legitimate repeated words that have distinct timestamps.
+      .filter((word, index, all) => {
+        if (index === 0) return true;
+        const previous = all[index - 1];
+        return !(
+          word.startSec === previous.startSec &&
+          word.endSec === previous.endSec &&
+          word.text.toLowerCase() === previous.text.toLowerCase()
+        );
+      });
 
     const segments = rawChunks
       .map((chunk, idx) => {
@@ -1229,7 +1241,19 @@ app.post("/api/projects/:id/analyze-audio", uploadAudioTrack.single("file"), asy
           words,
         };
       })
-      .filter((seg) => seg.text.length > 0);
+      .filter((seg) => seg.text.length > 0)
+      // Some Whisper responses repeat an entire chunk with the same time range.
+      // Remove exact duplicates before exposing the lyric timeline to the UI.
+      .filter((segment, index, all) => {
+        if (index === 0) return true;
+        const previous = all[index - 1];
+        return !(
+          segment.startSec === previous.startSec &&
+          segment.endSec === previous.endSec &&
+          segment.text.toLowerCase() === previous.text.toLowerCase()
+        );
+      })
+      .map((segment, index) => ({ ...segment, orderIndex: index }));
 
     if (segments.length === 0 && whisperData.text) {
       segments.push({
@@ -1857,14 +1881,42 @@ Return the exact JSON schema requested. Do not add keys, markdown, commentary, o
       throw new Error("GPT-4o did not return any storyboard scenes.");
     }
 
-    // Normalize timeline to guarantee consecutive 4.0-5.5s shots starting at rangeStart with zero gaps
-    const existingScenes = await prisma.scene.findMany({ where: { projectId: id } });
-    for (const s of existingScenes) {
-      deletePublicAsset(s.imagePath);
-      deletePublicAsset(s.videoPath);
+    // Preserve the user's existing storyboard when generating a section.
+    // Full-song generation intentionally replaces the entire storyboard; section
+    // generation replaces only scenes that overlap the selected time range.
+    const existingScenes = await prisma.scene.findMany({
+      where: { projectId: id },
+      orderBy: { orderIndex: "asc" },
+    });
+    if (scopeMode === "section") {
+      const overlappingScenes = existingScenes.filter(
+        (scene) => Number(scene.startSec) < rangeEnd && Number(scene.endSec) > rangeStart
+      );
+      for (const scene of overlappingScenes) {
+        deletePublicAsset(scene.imagePath);
+        deletePublicAsset(scene.videoPath);
+      }
+      if (overlappingScenes.length > 0) {
+        await prisma.scene.deleteMany({
+          where: { id: { in: overlappingScenes.map((scene) => scene.id) } },
+        });
+      }
+    } else {
+      for (const scene of existingScenes) {
+        deletePublicAsset(scene.imagePath);
+        deletePublicAsset(scene.videoPath);
+      }
+      await prisma.scene.deleteMany({ where: { projectId: id } });
     }
-    await prisma.scene.deleteMany({ where: { projectId: id } });
 
+    const retainedScenes = scopeMode === "section"
+      ? existingScenes.filter((scene) =>
+          Number(scene.endSec) <= rangeStart || Number(scene.startSec) >= rangeEnd
+        )
+      : [];
+    let nextOrderIndex = retainedScenes.reduce(
+      (max, scene) => Math.max(max, scene.orderIndex), -1
+    ) + 1;
     let cursor = rangeStart;
     for (let i = 0; i < rawScenes.length; i++) {
       const item = rawScenes[i];
@@ -1901,7 +1953,7 @@ Return the exact JSON schema requested. Do not add keys, markdown, commentary, o
       await prisma.scene.create({
         data: {
           projectId: id,
-          orderIndex: i,
+          orderIndex: nextOrderIndex++,
           startSec,
           endSec,
           // Use word timestamps for the actual shot window, not GPT's paraphrase
@@ -1914,6 +1966,23 @@ Return the exact JSON schema requested. Do not add keys, markdown, commentary, o
           status: "pending",
         },
       });
+    }
+
+    // Re-index the merged timeline chronologically so existing and new
+    // section shots remain in a stable playback order.
+    if (scopeMode === "section") {
+      const mergedScenes = await prisma.scene.findMany({
+        where: { projectId: id },
+        orderBy: [{ startSec: "asc" }, { endSec: "asc" }],
+      });
+      for (let index = 0; index < mergedScenes.length; index++) {
+        if (mergedScenes[index].orderIndex !== index) {
+          await prisma.scene.update({
+            where: { id: mergedScenes[index].id },
+            data: { orderIndex: index },
+          });
+        }
+      }
     }
 
     const updated = await prisma.project.update({
@@ -2561,7 +2630,31 @@ app.post("/api/projects/:id/render", async (req: Request, res: Response) => {
     const readyScenes = project.scenes.filter((s) => Boolean(s.imagePath));
     if (readyScenes.length === 0) {
       res.status(400).json({
-        error: "At least one scene needs a generated or uploaded keyframe image before rendering.",
+        error: "No keyframe images are ready. Generate or upload scene images before rendering.",
+      });
+      return;
+    }
+    const missingKeyframes = project.scenes.filter((scene) => {
+      if (!scene.imagePath) return true;
+      const imagePath = String(scene.imagePath);
+      if (imagePath.startsWith("http://") || imagePath.startsWith("https://")) return false;
+      const absolutePath = path.join(PUBLIC_DIR, imagePath.replace(/^\/+/, ""));
+      return !fs.existsSync(absolutePath);
+    });
+    if (missingKeyframes.length > 0) {
+      const shotNumbers = missingKeyframes
+        .map((scene) => String(scene.orderIndex + 1).padStart(2, "0"))
+        .join(", ");
+      res.status(409).json({
+        error: `Rendering stopped: ${missingKeyframes.length} of ${project.scenes.length} storyboard shots have missing keyframe images (shots ${shotNumbers}). Restore or regenerate those frames before rendering.`,
+        missingSceneIds: missingKeyframes.map((scene) => scene.id),
+        missingShotNumbers: missingKeyframes.map((scene) => scene.orderIndex + 1),
+      });
+      return;
+    }
+    if (readyScenes.length !== project.scenes.length) {
+      res.status(409).json({
+        error: "Rendering stopped because some storyboard shots are still pending keyframes. Generate every keyframe before rendering.",
       });
       return;
     }

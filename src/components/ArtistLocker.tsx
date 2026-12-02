@@ -266,6 +266,9 @@ export const ArtistLocker: React.FC<ArtistLockerProps> = ({
                 <input
                   id="artist-name"
                   type="text"
+                  aria-label="Artist Name"
+                  autoComplete="off"
+                  required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="e.g. Mara Vance"
@@ -279,7 +282,9 @@ export const ArtistLocker: React.FC<ArtistLockerProps> = ({
                 </label>
                 <textarea
                   id="visual-prompt"
+                  aria-label={mode === "generate" ? "Visual Portrait Description" : "Visual Style Notes"}
                   rows={4}
+                  required={mode === "generate"}
                   value={visualPrompt}
                   onChange={(e) => setVisualPrompt(e.target.value)}
                   placeholder="Describe hair, facial features, wardrobe, lighting, and camera mood..."
