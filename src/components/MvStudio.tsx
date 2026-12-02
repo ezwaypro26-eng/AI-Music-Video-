@@ -209,6 +209,16 @@ export const MvStudio: React.FC<MvStudioProps> = ({
   const [characterId, setCharacterId] = useState<string>("");
   const [castDraft, setCastDraft] = useState<CastDraftEntry[]>([]);
   const [castPickerId, setCastPickerId] = useState("");
+
+  // Keep the saved project cast as the source of truth if a transient UI refresh
+  // clears the local draft while a project update is in flight.
+  const effectiveCastDraft = castDraft.length
+    ? castDraft
+    : (activeProject?.castMembers || []).map((entry) => ({
+        artistId: entry.artistId,
+        role: entry.role || "Lead Vocalist",
+        appearanceNotes: entry.appearanceNotes || "",
+      }));
   const [rawLyrics, setRawLyrics] = useState("");
   const [secPerScene, setSecPerScene] = useState(4);
 
@@ -598,8 +608,8 @@ export const MvStudio: React.FC<MvStudioProps> = ({
           videoType,
           visualStyle,
           rawLyrics,
-          characterId: castDraft[0]?.artistId || characterId || null,
-          castMembers: castDraft.map((entry, index) => ({ ...entry, sortOrder: index + 1 })),
+          characterId: effectiveCastDraft[0]?.artistId || characterId || activeProject.characterId || null,
+          castMembers: effectiveCastDraft.map((entry, index) => ({ ...entry, sortOrder: index + 1 })),
         }),
       });
       const data = await res.json();
