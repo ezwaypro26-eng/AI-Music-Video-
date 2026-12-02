@@ -104,8 +104,20 @@ class WhisperWorker:
             raw_start = max(0.0, float(start))
             raw_end = float(end)
             if raw_end <= raw_start:
-                raise RuntimeError(f"Whisper returned an invalid time window for '{text}'.")
-            
+                # Whisper can quantize a very short word to a zero-width window
+                # (for example, a fast "for") even though the token is valid.
+                # Keep the occurrence and give it a minimal provisional duration;
+                # the contiguous timeline allocator below will assign its final,
+                # unique window alongside every other word. Only repair tiny
+                # rounding/quantization errors; reject materially reversed ranges.
+                timestamp_error = raw_start - raw_end
+                if timestamp_error > 0.05:
+                    raise RuntimeError(
+                        f"Whisper returned a reversed time window for '{text}' "
+                        f"({raw_start:.3f}s to {raw_end:.3f}s)."
+                    )
+                raw_end = raw_start + 0.01
+
             repeated = re.fullmatch(
                 r"([A-Za-zÀ-ÿ]{1,4})(?:[-–—]\1){1,}([.,!?;:]?)",
                 text,
