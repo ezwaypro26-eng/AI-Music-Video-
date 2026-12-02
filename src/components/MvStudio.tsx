@@ -700,7 +700,8 @@ export const MvStudio: React.FC<MvStudioProps> = ({
 
     const projectId = activeProject.id;
     const total = activeProject.scenes.length;
-    const progressTimer = window.setInterval(async () => {
+    const generationStartedAt = Date.now();
+    const updateProgress = async () => {
       try {
         const progressRes = await fetch("/api/projects");
         if (!progressRes.ok) return;
@@ -710,11 +711,20 @@ export const MvStudio: React.FC<MvStudioProps> = ({
         onProjectUpdated(latest);
         const ready = latest.scenes.filter((scene: Scene) => scene.status === "ready" && Boolean(scene.imagePath)).length;
         const generating = latest.scenes.filter((scene: Scene) => scene.status === "generating").length;
-        setProcessingStage(`Generating keyframes: ${ready}/${total} ready${generating ? ` • ${generating} generating` : ""}. Keep this tab open.`);
+        const failed = latest.scenes.filter((scene: Scene) => scene.status === "error").length;
+        const elapsedSeconds = Math.max(1, (Date.now() - generationStartedAt) / 1000);
+        const averageSecondsPerFrame = ready > 0 ? elapsedSeconds / ready : 0;
+        const remainingSeconds = Math.ceil(averageSecondsPerFrame * Math.max(0, total - ready));
+        const eta = ready > 0 && remainingSeconds > 0
+          ? ` • about ${Math.ceil(remainingSeconds / 60)} min remaining`
+          : "";
+        setProcessingStage(`Generating keyframes... ${ready}/${total} complete${generating ? ` • ${generating} in progress` : ""}${failed ? ` • ${failed} failed (Retry available)` : ""}${eta}`);
       } catch {
-        // The main generation request remains authoritative; ignore temporary polling errors.
+        // Ignore temporary polling errors; the generation request remains authoritative.
       }
-    }, 4000);
+    };
+    void updateProgress();
+    const progressTimer = window.setInterval(updateProgress, 2500);
     try {
       const res = await fetch(`/api/projects/${projectId}/generate-keyframes`, {
         method: "POST",
@@ -2245,9 +2255,27 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                               className="w-full h-full object-cover"
                             />
                           ) : (
-                            <div className="flex flex-col items-center gap-2 text-zinc-500 p-4 text-center">
-                              <ImageIcon className="w-8 h-8" />
-                              <span className="text-xs">Pending keyframe</span>
+                            <div
+                              role="status"
+                              aria-live="polite"
+                              className="flex flex-col items-center justify-center gap-2 text-zinc-400 p-4 text-center"
+                            >
+                              {scene.status === "generating" ? (
+                                <>
+                                  <Loader2 className="w-8 h-8 text-amber-400 animate-spin" />
+                                  <span className="text-xs font-medium text-amber-200">Generating keyframe...</span>
+                                </>
+                              ) : scene.status === "error" ? (
+                                <>
+                                  <AlertCircle className="w-8 h-8 text-red-400" />
+                                  <span className="text-xs text-red-300">Generation failed — tap Retry Frame below</span>
+                                </>
+                              ) : (
+                                <>
+                                  <ImageIcon className="w-8 h-8" />
+                                  <span className="text-xs">Pending keyframe</span>
+                                </>
+                              )}
                             </div>
                           )}
                         </div>
@@ -2265,7 +2293,7 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                             ) : (
                               <RefreshCw className="w-4 h-4" />
                             )}
-                            <span>{busy === "generating" ? "Regenerating..." : "Regenerate Frame"}</span>
+                            <span>{busy === "generating" ? "Generating..." : scene.status === "error" ? "Retry Frame" : "Regenerate Frame"}</span>
                           </button>
 
                           <label className="min-h-[44px] px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 text-zinc-100 text-xs sm:text-sm font-medium transition-colors flex items-center justify-center gap-2 cursor-pointer">
