@@ -448,7 +448,6 @@ function getDimensionsForAspectRatio(aspectRatio: string): { width: number; heig
   if (aspectRatio === "1:1") return { width: 1024, height: 1024 };
   return { width: 1360, height: 768 };
 }
-
 async function generateImageWithModalFlux(params: {
   model: "flux-dev" | "flux-kontext";
   prompt: string;
@@ -897,8 +896,7 @@ app.post("/api/characters/upload", uploadCharacterPhoto.single("photo"), async (
 
     if (!file) {
       res.status(400).json({ error: "Please select or drop a reference portrait photo." });
-      return;
-    }
+      return;    }
     if (!name) {
       res.status(400).json({ error: "Artist name is required." });
       return;
@@ -1347,8 +1345,7 @@ app.post("/api/projects/:id/analyze-audio", uploadAudioTrack.single("file"), asy
       throw new Error(
         `Whisper returned ${normalizedWords.length} word occurrences but the phrase segments did not preserve every occurrence exactly once (${segmentedWordCount} assigned). Audio analysis was stopped to prevent missing or duplicated lyric timing.`
       );
-    }
-    for (let index = 1; index < segments.length; index++) {
+    }    for (let index = 1; index < segments.length; index++) {
       if (segments[index].startSec !== segments[index - 1].endSec) {
         throw new Error("Whisper lyric segments are not sequential and contiguous. Audio analysis was stopped rather than saving duplicate or overlapping segment timestamps.");
       }
@@ -1797,8 +1794,7 @@ app.post("/api/projects/:id/generate-storyboard", async (req: Request, res: Resp
         rawLyrics,
         aspectRatio: nextAspectRatio,
         videoType: nextVideoType,
-        visualStyle: nextVisualStyle,
-        characterId: nextCharacterId,
+        visualStyle: nextVisualStyle,        characterId: nextCharacterId,
         castMembers: { deleteMany: {}, create: nextCastMembers },
       },
       include: { character: true, ...projectCastInclude },
@@ -2248,7 +2244,6 @@ app.post("/api/projects/:id/generate-keyframes", async (req: Request, res: Respo
       res.status(400).json({ error: "Generate or add storyboard scenes first." });
       return;
     }
-
     // FLUX runs on one A100 container; process one keyframe at a time.
     for (const scene of project.scenes) {
       await prisma.scene.update({ where: { id: scene.id }, data: { status: "generating" } });
@@ -2487,28 +2482,6 @@ interface RenderJob {
 
 const renderJobs = new Map<string, RenderJob>();
 
-async function preSliceLipSyncAudio(
-  scenes: Array<{ orderIndex: number; startSec: number; endSec: number }>,
-  sourceAudioAbs: string,
-  projectDir: string
-): Promise<Map<number, string>> {
-  const slices = new Map<number, string>();
-  if (scenes.length === 0) return slices;
-  const filters: string[] = [];
-  const args: string[] = ["-y", "-i", sourceAudioAbs, "-filter_complex"];
-  scenes.forEach((scene, index) => {
-    const start = Math.max(0, Number(scene.startSec) || 0);
-    const duration = Math.max(1, Number((scene.endSec - scene.startSec).toFixed(2)) || 4.5);
-    filters.push(`[0:a]atrim=start=${start}:duration=${duration},asetpts=PTS-STARTPTS,aresample=44100,aformat=sample_fmts=s16:channel_layouts=mono[vocal${index}]`);
-    slices.set(scene.orderIndex, path.join(projectDir, `vocal_${scene.orderIndex}.wav`));
-  });
-  args.push(filters.join(";"));
-  scenes.forEach((scene, index) => {
-    args.push("-map", `[vocal${index}]`, "-c:a", "pcm_s16le", slices.get(scene.orderIndex)!);
-  });
-  await execFileAsync("ffmpeg", args, { maxBuffer: 16 * 1024 * 1024 });
-  return slices;
-}
 
 async function runRenderPipeline(
   projectId: string,
@@ -2538,34 +2511,11 @@ async function runRenderPipeline(
     const projectDir = path.join(PROJECTS_DIR, project.id);
     fs.mkdirSync(projectDir, { recursive: true });
 
-    const defaultVocalsAbs = path.join(projectDir, "vocals.wav");
-    const vocalStemAbs = project.vocalStemPath
-      ? path.join(PUBLIC_DIR, project.vocalStemPath.replace(/^\/+/, ""))
-      : null;
     const songAbs = fs.existsSync(path.join(projectDir, "song.mp3"))
       ? path.join(projectDir, "song.mp3")
       : project.audioPath
       ? path.join(PUBLIC_DIR, project.audioPath.replace(/^\/+/, ""))
       : null;
-
-    const lipsyncAudioSourceAbs = fs.existsSync(defaultVocalsAbs)
-      ? defaultVocalsAbs
-      : vocalStemAbs && fs.existsSync(vocalStemAbs)
-      ? vocalStemAbs
-      : songAbs && fs.existsSync(songAbs)
-      ? songAbs
-      : null;
-
-    const lipSyncScenes = readyScenes.filter((scene) => scene.shotType === "lipsync");
-    const vocalSlices = new Map<number, string>();
-    if (lipSyncScenes.length > 0) {
-      if (!lipsyncAudioSourceAbs) {
-        throw new Error("Lip-sync shots need vocals.wav or the uploaded song audio, but no source audio was found.");
-      }
-      job.currentStep = `Pre-slicing ${lipSyncScenes.length} vocal segments in one FFmpeg pass...`;
-      const preparedSlices = await preSliceLipSyncAudio(lipSyncScenes, lipsyncAudioSourceAbs, projectDir);
-      for (const [orderIndex, slicePath] of preparedSlices) vocalSlices.set(orderIndex, slicePath);
-    }
 
     const orderedClipPaths: Array<string | null> = new Array(readyScenes.length).fill(null);
     const CONCURRENCY = Math.min(8, readyScenes.length);
@@ -2697,8 +2647,7 @@ async function runRenderPipeline(
     );
 
     const finalOutAbs = path.join(projectDir, "final.mp4");
-    const hasSong = Boolean(songAbs && fs.existsSync(songAbs));
-    const timelineStartSec = Math.max(0, Number(readyScenes[0]?.startSec) || 0);
+    const hasSong = Boolean(songAbs && fs.existsSync(songAbs));    const timelineStartSec = Math.max(0, Number(readyScenes[0]?.startSec) || 0);
 
     if (hasSong && songAbs) {
       await execFileAsync("ffmpeg", [
