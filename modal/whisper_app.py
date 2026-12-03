@@ -85,6 +85,12 @@ class WhisperWorker:
         raw_occurrences = []
         phrase_ranges = []
         current_indices = []
+        # Hugging Face's chunked Whisper output can expose timestamps relative to
+        # each 30-second chunk on some pipeline/model versions. Track chunk resets
+        # and translate those local times onto the full-file audio timeline.
+        chunk_offset_s = 0.0
+        previous_local_start = None
+        chunk_length_s = 30.0
 
         # Keep every Whisper occurrence, including identical repeated words.
         # A hyphenated repeated syllable inside one Whisper token (for example,
@@ -101,8 +107,22 @@ class WhisperWorker:
                     f"Whisper returned no word-level time boundary for '{text}'. "
                     "Timestamped transcription is required; no estimated phrase timing was substituted."
                 )
-            raw_start = max(0.0, float(start))
-            raw_end = float(end)
+            local_start = max(0.0, float(start))
+            local_end = float(end)
+            if previous_local_start is not None and local_start < previous_local_start - 1.0:
+                # A genuine chunk boundary restarts near zero after the previous
+                # chunk reached its final seconds. Apply the known 30s chunk offset;
+                # never sort/reset arbitrary out-of-order words into a fake timeline.
+                if previous_local_start >= chunk_length_s * 0.65 and local_start <= chunk_length_s * 0.35:
+                    chunk_offset_s += chunk_length_s
+                else:
+                    raise RuntimeError(
+                        f"Whisper returned out-of-order word timestamps near '{text}' "
+                        f"({local_start:.3f}s after {previous_local_start:.3f}s within a chunk)."
+                    )
+            previous_local_start = local_start
+            raw_start = local_start + chunk_offset_s
+            raw_end = local_end + chunk_offset_s
             if raw_end <= raw_start:
                 # Whisper can quantize a very short word to a zero-width window
                 # (for example, a fast "for") even though the token is valid.
@@ -162,14 +182,14 @@ class WhisperWorker:
                 "The audio was not assigned fabricated phrase-level timestamps; retry transcription."
             )
 
-        # The ASR pipeline must return words in audio order. Do not silently sort
-        # a timestamp reset (for example, chunk-local 30-second offsets) into a
-        # misleading timeline.
+        # Verify that chunk offsets produced a chronological full-file timeline.
+        # Small timestamp ties are allowed; each occurrence is still assigned its
+        # own positive-duration final window by the allocator below.
         for previous, current in zip(raw_occurrences, raw_occurrences[1:]):
             if current["raw_start"] < previous["raw_start"] - 0.001:
                 raise RuntimeError(
-                    "Whisper word timestamps moved backwards. The audio may have been returned with chunk-local offsets; "
-                    "transcription was stopped rather than saving a scrambled lyric timeline."
+                    "Whisper timestamps remain out of order after 30-second chunk-offset correction. "
+                    "The transcript was not saved to avoid a scrambled lyric timeline."
                 )
 
         # Group phrases after stable chronological ordering, using original acoustic gaps.
