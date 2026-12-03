@@ -176,7 +176,18 @@ export const MvStudio: React.FC<MvStudioProps> = ({
   onProjectUpdated,
   onProjectDeleted,
 }) => {
-  const activeProject = projects.find((p) => p.id === activeProjectId) || projects[0] || null;
+  const uniqueProjects = useMemo(() => {
+    const seen = new Set<string>();
+    return projects.filter((project) => {
+      const title = String(project.title || "").trim().replace(/\s+/g, " ").toLocaleLowerCase();
+      const aspectRatio = String(project.aspectRatio || "16:9").trim();
+      const key = `${title}::${aspectRatio}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [projects]);
+  const activeProject = projects.find((p) => p.id === activeProjectId) || uniqueProjects[0] || null;
 
   // New project form state
   const [newTitle, setNewTitle] = useState("");
@@ -919,7 +930,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
               onChange={(e) => onSelectProject(e.target.value)}
               className="min-h-[44px] px-4 py-2 rounded-xl bg-[#111114] border border-zinc-800 text-sm font-medium text-zinc-100 focus:outline-none focus:border-amber-500 max-w-[260px]"
             >
-              {projects.map((proj) => (
+              {uniqueProjects.map((proj) => (
                 <option key={proj.id} value={proj.id}>
                   {proj.title} ({proj.aspectRatio})
                 </option>
