@@ -17,6 +17,8 @@ const execFileAsync = promisify(execFile);
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const prisma = new PrismaClient();
 const app = express();
+// Parse JSON API submissions before routes access req.body (Artist Locker sends JSON).
+app.use(express.json({ limit: "2mb" }));
 const PORT = Number(process.env.PORT) || 3000;
 
 const ROOT_DIR = process.cwd();
@@ -951,41 +953,71 @@ app.post("/api/characters/upload", uploadCharacterPhoto.single("photo"), async (
 });
 
 app.post("/api/characters/generate", async (req: Request, res: Response) => {
+  let generatedFilePath: string | null = null;
   try {
-    const name = String(req.body?.name || "").trim();
-    const visualPrompt = String(req.body?.visualPrompt || "").trim();
+    const body = req.body;
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      res.status(400).json({ error: "Request body must be a JSON object containing name and visualPrompt." });
+      return;
+    }
 
-    if (!name || !visualPrompt) {
-      res.status(400).json({ error: "Both artist name and visual description are required." });
+    if (typeof body.name !== "string" || !body.name.trim()) {
+      res.status(400).json({ error: "Field 'name' is required and must be a non-empty string." });
+      return;
+    }
+    if (typeof body.visualPrompt !== "string" || !body.visualPrompt.trim()) {
+      res.status(400).json({ error: "Field 'visualPrompt' is required and must be a non-empty string." });
+      return;
+    }
+
+    const name = body.name.trim();
+    const visualPrompt = body.visualPrompt.trim();
+    if (name.length > 80) {
+      res.status(400).json({ error: "Field 'name' must be 80 characters or fewer." });
+      return;
+    }
+    if (/[\\u0000-\\u001f\\u007f]/.test(name)) {
+      res.status(400).json({ error: "Field 'name' contains invalid control characters." });
+      return;
+    }
+    if (visualPrompt.length > 3000) {
+      res.status(400).json({ error: "Field 'visualPrompt' must be 3,000 characters or fewer." });
+      return;
+    }
+
+    if (!getModalFluxConfig()) {
+      res.status(503).json({ error: "Portrait generation is unavailable because the FLUX service is not connected." });
       return;
     }
 
     const studioPrompt = `${visualPrompt}, editorial singer portrait photography, dramatic studio lighting, crisp facial detail, 85mm prime lens, shallow depth of field`;
     const filename = `char-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.png`;
-    const targetAbsPath = path.join(CHARACTERS_DIR, filename);
+    generatedFilePath = path.join(CHARACTERS_DIR, filename);
     await generateImageWithModalFlux({
       model: "flux-dev",
       prompt: studioPrompt,
       aspectRatio: "3:4",
-      targetAbsPath,
+      targetAbsPath: generatedFilePath,
     });
+
+    const generatedImage = await fs.promises.stat(generatedFilePath).catch(() => null);
+    if (!generatedImage?.isFile() || generatedImage.size < 1024) {
+      throw new Error("FLUX did not save a complete portrait image. Please retry generation.");
+    }
+
     const refImagePath = `characters/${filename}`;
     await mirrorPublicAssetToSupabase(refImagePath);
-
     const character = await prisma.character.create({
-      data: {
-        name,
-        visualPrompt,
-        refImagePath,
-      },
+      data: { name, visualPrompt, refImagePath },
       include: { _count: { select: { projects: true } } },
     });
-
-    res.status(201).json({ character: { ...character, refImagePath: await createNocturneSignedUrl(refImagePath) } });
+    const portraitUrl = await createNocturneSignedUrl(refImagePath);
+    res.status(200).json({ character: { ...character, refImagePath: portraitUrl } });
   } catch (err) {
+    if (generatedFilePath) await fs.promises.rm(generatedFilePath, { force: true }).catch(() => undefined);
     console.error("POST /api/characters/generate failed:", err);
     const message = err instanceof Error ? err.message : "Failed to generate artist portrait.";
-    res.status(500).json({ error: message });
+    res.status(502).json({ error: message });
   }
 });
 
@@ -3017,6 +3049,20 @@ async function ensureSqliteSchema() {
   await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "ProjectCast_projectId_sortOrder_key" ON "ProjectCast"("projectId", "sortOrder");`);
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "ProjectCast_artistId_idx" ON "ProjectCast"("artistId");`);
 }
+
+// Keep malformed JSON and oversized API payload errors readable for frontend forms.
+app.use((err: unknown, _req: Request, res: Response, next: (error?: unknown) => void) => {
+  const parseError = err as { status?: number; type?: string; message?: string };
+  if (parseError?.type === "entity.parse.failed" || parseError instanceof SyntaxError) {
+    res.status(400).json({ error: "Request body contains invalid JSON. Please check the form submission and try again." });
+    return;
+  }
+  if (parseError?.type === "entity.too.large") {
+    res.status(413).json({ error: "Request body is too large. Shorten the portrait description and try again." });
+    return;
+  }
+  next(err);
+});
 
 // ---------- Vite Dev Middleware or Static Prod Serving ----------
 async function startServer() {
