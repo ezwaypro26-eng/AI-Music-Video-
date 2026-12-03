@@ -1171,21 +1171,42 @@ export const MvStudio: React.FC<MvStudioProps> = ({
 
 <div className="space-y-3">
 <div><span className="block text-sm font-semibold text-zinc-100">Video Style</span><p className="text-xs text-zinc-400 mt-1">Tap a picture to choose the visual aesthetic.</p></div>
-<div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
+<div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
 {VIDEO_STYLES.map((style) => {
 const selected = newVisualStyle === style.id;
-return <button key={style.id} type="button" aria-pressed={selected} onClick={() => setNewVisualStyle(style.id)} className={"group flex min-h-[124px] overflow-hidden rounded-2xl border text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 " + (selected ? "border-amber-400 bg-amber-400/10 shadow-lg shadow-amber-950/20" : "border-zinc-800 bg-zinc-950/70 hover:border-zinc-600")}>
-<div className="relative w-[42%] min-w-[118px] overflow-hidden" style={{ background: `linear-gradient(135deg, ${style.colors[0]}, ${style.colors[1]})` }}>
-<img src={getVideoStylePreview(style)} alt={style.name + " style reference"} loading="lazy" onError={(e) => { e.currentTarget.style.display = "none"; }} className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-105" />
-<div className="absolute inset-0 bg-gradient-to-t from-black/45 to-transparent" />
-<span className="absolute bottom-2 left-2 rounded-md bg-black/65 px-2 py-1 text-[9px] font-semibold tracking-[0.16em] text-white">STYLE REF</span>
+return (
+<button
+key={style.id}
+type="button"
+aria-pressed={selected}
+onClick={() => setNewVisualStyle(style.id)}
+className={"group flex min-w-0 flex-col overflow-hidden rounded-2xl border text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 " + (selected ? "border-amber-400 bg-amber-400/10 shadow-lg shadow-amber-950/20" : "border-zinc-800 bg-zinc-950/70 hover:border-zinc-600")}
+>
+<div
+className="relative aspect-video w-full overflow-hidden"
+style={{ background: `linear-gradient(135deg, ${style.colors[0]}, ${style.colors[1]})` }}
+>
+<img
+src={getVideoStylePreview(style)}
+alt={style.name + " style preview"}
+loading="lazy"
+onError={(e) => { e.currentTarget.style.display = "none"; }}
+className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+/>
+<div className="absolute inset-0 bg-gradient-to-t from-black/65 via-black/10 to-transparent" />
+<span className="absolute left-3 top-3 rounded-md bg-black/65 px-2 py-1 text-[9px] font-semibold tracking-[0.16em] text-white">STYLE PREVIEW</span>
+<span className="absolute bottom-3 right-3 text-3xl font-semibold text-white/75 drop-shadow-lg" aria-hidden="true">{style.motif}</span>
 </div>
-<div className="flex min-w-0 flex-1 flex-col justify-center gap-1.5 p-3.5">
-<div className="flex items-start justify-between gap-2"><span className="text-sm font-semibold leading-tight text-zinc-100">{style.name}</span>{selected && <CheckCircle2 className="h-4 w-4 shrink-0 text-amber-400" />}</div>
+<div className="flex min-w-0 flex-1 flex-col gap-2 p-3.5">
+<div className="flex items-start justify-between gap-2">
+<span className="text-sm font-semibold leading-tight text-zinc-100">{style.name}</span>
+{selected && <CheckCircle2 className="h-4 w-4 shrink-0 text-amber-400" />}
+</div>
 <p className="text-xs leading-relaxed text-zinc-400">{style.description}</p>
 <p className="mt-auto pt-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-amber-300/90">{style.bestFor}</p>
 </div>
-</button>;
+</button>
+);
 })}
 </div>
 </div>
@@ -1550,21 +1571,42 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
 
                 <div className="sm:col-span-4"><div className="space-y-3">
 <div><span className="block text-sm font-semibold text-zinc-100">Video Style</span><p className="text-xs text-zinc-400 mt-1">Tap a picture to choose the visual aesthetic.</p></div>
-<div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
+<div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
 {VIDEO_STYLES.map((style) => {
 const selected = visualStyle === style.id;
-return <button key={style.id} type="button" aria-pressed={selected} onClick={() => setVisualStyle(style.id)} className={"group flex min-h-[124px] overflow-hidden rounded-2xl border text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 " + (selected ? "border-amber-400 bg-amber-400/10 shadow-lg shadow-amber-950/20" : "border-zinc-800 bg-zinc-950/70 hover:border-zinc-600")}>
-<div className="relative w-[42%] min-w-[118px] overflow-hidden" style={{ background: `linear-gradient(135deg, ${style.colors[0]}, ${style.colors[1]})` }}>
-<img src={getVideoStylePreview(style)} alt={style.name + " style reference"} loading="lazy" onError={(e) => { e.currentTarget.style.display = "none"; }} className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-105" />
-<div className="absolute inset-0 bg-gradient-to-t from-black/45 to-transparent" />
-<span className="absolute bottom-2 left-2 rounded-md bg-black/65 px-2 py-1 text-[9px] font-semibold tracking-[0.16em] text-white">STYLE REF</span>
+return (
+<button
+key={style.id}
+type="button"
+aria-pressed={selected}
+onClick={() => setVisualStyle(style.id)}
+className={"group flex min-w-0 flex-col overflow-hidden rounded-2xl border text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 " + (selected ? "border-amber-400 bg-amber-400/10 shadow-lg shadow-amber-950/20" : "border-zinc-800 bg-zinc-950/70 hover:border-zinc-600")}
+>
+<div
+className="relative aspect-video w-full overflow-hidden"
+style={{ background: `linear-gradient(135deg, ${style.colors[0]}, ${style.colors[1]})` }}
+>
+<img
+src={getVideoStylePreview(style)}
+alt={style.name + " style preview"}
+loading="lazy"
+onError={(e) => { e.currentTarget.style.display = "none"; }}
+className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+/>
+<div className="absolute inset-0 bg-gradient-to-t from-black/65 via-black/10 to-transparent" />
+<span className="absolute left-3 top-3 rounded-md bg-black/65 px-2 py-1 text-[9px] font-semibold tracking-[0.16em] text-white">STYLE PREVIEW</span>
+<span className="absolute bottom-3 right-3 text-3xl font-semibold text-white/75 drop-shadow-lg" aria-hidden="true">{style.motif}</span>
 </div>
-<div className="flex min-w-0 flex-1 flex-col justify-center gap-1.5 p-3.5">
-<div className="flex items-start justify-between gap-2"><span className="text-sm font-semibold leading-tight text-zinc-100">{style.name}</span>{selected && <CheckCircle2 className="h-4 w-4 shrink-0 text-amber-400" />}</div>
+<div className="flex min-w-0 flex-1 flex-col gap-2 p-3.5">
+<div className="flex items-start justify-between gap-2">
+<span className="text-sm font-semibold leading-tight text-zinc-100">{style.name}</span>
+{selected && <CheckCircle2 className="h-4 w-4 shrink-0 text-amber-400" />}
+</div>
 <p className="text-xs leading-relaxed text-zinc-400">{style.description}</p>
 <p className="mt-auto pt-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-amber-300/90">{style.bestFor}</p>
 </div>
-</button>;
+</button>
+);
 })}
 </div>
 </div></div>
