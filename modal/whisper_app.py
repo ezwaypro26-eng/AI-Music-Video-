@@ -113,7 +113,7 @@ class WhisperWorker:
                 # A genuine chunk boundary restarts near zero after the previous
                 # chunk reached its final seconds. Apply the known 30s chunk offset;
                 # never sort/reset arbitrary out-of-order words into a fake timeline.
-                if previous_local_start >= chunk_length_s * 0.65 and local_start <= chunk_length_s * 0.35:
+                if previous_local_start - local_start >= 10.0 and local_start <= chunk_length_s * 0.35:
                     chunk_offset_s += chunk_length_s
                 else:
                     raise RuntimeError(
