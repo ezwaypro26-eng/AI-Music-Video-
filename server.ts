@@ -1078,6 +1078,19 @@ app.get("/api/projects", async (_req: Request, res: Response) => {
   }
 });
 
+const MAX_PROJECT_TITLE_LENGTH = 120;
+
+function validateProjectTitle(value: unknown): { title?: string; error?: string } {
+  const title = String(value ?? "").trim() || "Untitled Music Video";
+  if (title.length > MAX_PROJECT_TITLE_LENGTH) {
+    return { error: `Project title must be ${MAX_PROJECT_TITLE_LENGTH} characters or fewer.` };
+  }
+  if (/[\\u0000-\\u001F\\u007F]/.test(title)) {
+    return { error: "Project title contains unsupported control characters." };
+  }
+  return { title };
+}
+
 const VALID_VIDEO_TYPES = ["narrative", "performance", "visualizer", "hype", "retro"] as const;
 type MusicVideoType = (typeof VALID_VIDEO_TYPES)[number];
 
@@ -1108,7 +1121,12 @@ const projectCastInclude = {
 
 app.post("/api/projects", async (req: Request, res: Response) => {
   try {
-    const title = String(req.body?.title || "Untitled Music Video").trim();
+    const titleResult = validateProjectTitle(req.body?.title);
+    if (titleResult.error) {
+      res.status(400).json({ error: titleResult.error });
+      return;
+    }
+    const title = titleResult.title!;
     const concept = String(req.body?.concept || "").trim();
     const aspectRatio = ["16:9", "9:16", "1:1"].includes(req.body?.aspectRatio) ? req.body.aspectRatio : "16:9";
     const videoType = normalizeVideoType(req.body?.videoType);
@@ -1146,7 +1164,14 @@ app.patch("/api/projects/:id", async (req: Request, res: Response) => {
   try {
     const id = String(req.params.id);
     const data: Record<string, unknown> = {};
-    if (req.body?.title !== undefined) data.title = String(req.body.title).trim() || "Untitled Music Video";
+    if (req.body?.title !== undefined) {
+      const titleResult = validateProjectTitle(req.body.title);
+      if (titleResult.error) {
+        res.status(400).json({ error: titleResult.error });
+        return;
+      }
+      data.title = titleResult.title!;
+    }
     if (req.body?.concept !== undefined) data.concept = String(req.body.concept);
     if (req.body?.aspectRatio !== undefined && ["16:9", "9:16", "1:1"].includes(req.body.aspectRatio)) {
       data.aspectRatio = req.body.aspectRatio;
