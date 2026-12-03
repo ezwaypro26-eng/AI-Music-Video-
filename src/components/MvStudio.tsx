@@ -1158,6 +1158,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
                 name="projectTitle"
                 aria-label="Project title"
                 type="text"
+                maxLength={120}
                 value={newTitle}
                 onChange={(e) => setNewTitle(e.target.value)}
                 placeholder="e.g. Midnight Signal"
@@ -1481,6 +1482,7 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                     name="activeProjectTitle"
                     aria-label="Project title"
                     type="text"
+                    maxLength={120}
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
                     className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-zinc-100 focus:outline-none focus:border-amber-500"
