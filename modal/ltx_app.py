@@ -50,9 +50,16 @@ def _load_pipeline():
         dtype=torch.bfloat16,
     )
     _pipeline.enable_model_cpu_offload()
-    if hasattr(_pipeline, "vae"):
-        _pipeline.vae.enable_slicing()
-        _pipeline.vae.enable_tiling()
+    vae = getattr(_pipeline, "vae", None)
+    if vae is not None:
+        # LTX-2.5 documents tiled VAE decoding. Some VAE implementations do
+        # not expose enable_slicing(), so treat it as an optional capability.
+        enable_slicing = getattr(vae, "enable_slicing", None)
+        if callable(enable_slicing):
+            enable_slicing()
+        enable_tiling = getattr(vae, "enable_tiling", None)
+        if callable(enable_tiling):
+            enable_tiling()
     model_cache.commit()
     return _pipeline
 
