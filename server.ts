@@ -976,7 +976,7 @@ app.post("/api/characters/generate", async (req: Request, res: Response) => {
       res.status(400).json({ error: "Field 'name' must be 80 characters or fewer." });
       return;
     }
-    if (/[\\u0000-\\u001f\\u007f]/.test(name)) {
+    if (/[\u0000-\u001f\u007f]/.test(name)) {
       res.status(400).json({ error: "Field 'name' contains invalid control characters." });
       return;
     }
