@@ -6,6 +6,18 @@ import type { Capabilities, Character, Project } from "./types/studio";
 
 type StudioTab = "locker" | "studio";
 
+function dedupeProjects(projects: Project[]): Project[] {
+  const seen = new Set<string>();
+  return projects.filter((project) => {
+    const title = String(project.title || "").trim().replace(/\s+/g, " ").toLocaleLowerCase();
+    const aspectRatio = String(project.aspectRatio || "16:9").trim();
+    const key = `${title}::${aspectRatio}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<StudioTab>("locker");
   const [characters, setCharacters] = useState<Character[]>([]);
@@ -48,7 +60,7 @@ export default function App() {
       if (projRes.ok) {
         const projData = await projRes.json();
         const list: Project[] = projData.projects || [];
-        setProjects(list);
+        setProjects(dedupeProjects(list));
         if (list.length > 0) {
           setActiveProjectId((prev) => prev || list[0].id);
         } else {
@@ -103,7 +115,7 @@ export default function App() {
   };
 
   const handleProjectCreated = (project: Project) => {
-    setProjects((prev) => [project, ...prev]);
+    setProjects((prev) => dedupeProjects([project, ...prev]));
     setActiveProjectId(project.id);
   };
 
