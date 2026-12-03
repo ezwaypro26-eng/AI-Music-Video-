@@ -134,70 +134,45 @@ function getModalLtxConfig(): { url: string; token: string } | null {
 }
 
 async function generateVideoWithModalLtx(
-  imageAbsPath: string,
   prompt: string,
   aspectRatio: string,
   targetAbsPath: string
 ): Promise<void> {
   const config = getModalLtxConfig();
   if (!config) {
-    throw new Error("Modal LTX is not connected yet. Add MODAL_LTX_URL and MODAL_LTX_API_TOKEN to the app's environment settings.");
+    throw new Error("Modal LTX text-to-video is not connected. Configure MODAL_LTX_URL and MODAL_LTX_API_TOKEN in Render.");
   }
-  if (!fs.existsSync(imageAbsPath)) {
-    throw new Error("The storyboard image for this LTX scene could not be found.");
-  }
-
-  const imageBase64 = fs.readFileSync(imageAbsPath).toString("base64");
+  if (!prompt.trim()) throw new Error("This storyboard scene has no text prompt.");
   const submitResponse = await fetch(`${config.url}/submit`, {
     method: "POST",
-    headers: {
-      authorization: `Bearer ${config.token}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
-      image_base64: imageBase64,
-      prompt,
-      aspect_ratio: aspectRatio,
-    }),
+    headers: { authorization: `Bearer ${config.token}`, "content-type": "application/json" },
+    body: JSON.stringify({ prompt, aspect_ratio: aspectRatio }),
   });
   if (!submitResponse.ok) {
     const detail = await submitResponse.text();
-    throw new Error(`Modal LTX could not accept the scene (${submitResponse.status}): ${detail.slice(0, 500)}`);
+    throw new Error(`Modal LTX text-to-video could not accept the scene (${submitResponse.status}): ${detail.slice(0, 500)}`);
   }
-
   const submitted = (await submitResponse.json()) as { call_id?: string };
-  if (!submitted.call_id) {
-    throw new Error("Modal LTX did not return a generation job ID.");
-  }
-
+  if (!submitted.call_id) throw new Error("Modal LTX did not return a generation job ID.");
   const deadline = Date.now() + 45 * 60 * 1000;
   while (Date.now() < deadline) {
-    const resultResponse = await fetch(
-      `${config.url}/result/${encodeURIComponent(submitted.call_id)}`,
-      { headers: { authorization: `Bearer ${config.token}` } }
-    );
+    const resultResponse = await fetch(`${config.url}/result/${encodeURIComponent(submitted.call_id)}`, {
+      headers: { authorization: `Bearer ${config.token}` },
+    });
     if (!resultResponse.ok) {
       const detail = await resultResponse.text();
       throw new Error(`Modal LTX scene failed (${resultResponse.status}): ${detail.slice(0, 500)}`);
     }
-
-    const contentType = resultResponse.headers.get("content-type") || "";
-    if (contentType.includes("video/mp4")) {
+    if ((resultResponse.headers.get("content-type") || "").includes("video/mp4")) {
       const video = Buffer.from(await resultResponse.arrayBuffer());
-      if (video.length < 1024) {
-        throw new Error("Modal LTX returned an empty or incomplete video.");
-      }
+      if (video.length < 1024) throw new Error("Modal LTX returned an empty or incomplete video.");
       fs.writeFileSync(targetAbsPath, video);
       return;
     }
-
     const status = (await resultResponse.json()) as { status?: string; detail?: string };
-    if (status.status === "failed") {
-      throw new Error(status.detail || "Modal LTX generation failed.");
-    }
+    if (status.status === "failed") throw new Error(status.detail || "Modal LTX text-to-video failed.");
     await new Promise((resolve) => setTimeout(resolve, 5000));
   }
-
   throw new Error("Modal LTX took too long to finish this scene. Check the Modal app logs before retrying.");
 }
 
@@ -2513,28 +2488,6 @@ interface RenderJob {
 
 const renderJobs = new Map<string, RenderJob>();
 
-async function preSliceLipSyncAudio(
-  scenes: Array<{ orderIndex: number; startSec: number; endSec: number }>,
-  sourceAudioAbs: string,
-  projectDir: string
-): Promise<Map<number, string>> {
-  const slices = new Map<number, string>();
-  if (scenes.length === 0) return slices;
-  const filters: string[] = [];
-  const args: string[] = ["-y", "-i", sourceAudioAbs, "-filter_complex"];
-  scenes.forEach((scene, index) => {
-    const start = Math.max(0, Number(scene.startSec) || 0);
-    const duration = Math.max(1, Number((scene.endSec - scene.startSec).toFixed(2)) || 4.5);
-    filters.push(`[0:a]atrim=start=${start}:duration=${duration},asetpts=PTS-STARTPTS,aresample=44100,aformat=sample_fmts=s16:channel_layouts=mono[vocal${index}]`);
-    slices.set(scene.orderIndex, path.join(projectDir, `vocal_${scene.orderIndex}.wav`));
-  });
-  args.push(filters.join(";"));
-  scenes.forEach((scene, index) => {
-    args.push("-map", `[vocal${index}]`, "-c:a", "pcm_s16le", slices.get(scene.orderIndex)!);
-  });
-  await execFileAsync("ffmpeg", args, { maxBuffer: 16 * 1024 * 1024 });
-  return slices;
-}
 
 async function runRenderPipeline(
   projectId: string,
@@ -2554,9 +2507,9 @@ async function runRenderPipeline(
       throw new Error("Project not found.");
     }
 
-    const readyScenes = project.scenes.filter((s) => Boolean(s.imagePath));
+    const readyScenes = project.scenes;
     if (readyScenes.length === 0) {
-      throw new Error("At least one scene needs an image frame before rendering.");
+      throw new Error("Add at least one storyboard scene before rendering.");
     }
 
     const { width, height } = getDimensionsForAspectRatio(project.aspectRatio);
@@ -2564,34 +2517,11 @@ async function runRenderPipeline(
     const projectDir = path.join(PROJECTS_DIR, project.id);
     fs.mkdirSync(projectDir, { recursive: true });
 
-    const defaultVocalsAbs = path.join(projectDir, "vocals.wav");
-    const vocalStemAbs = project.vocalStemPath
-      ? path.join(PUBLIC_DIR, project.vocalStemPath.replace(/^\/+/, ""))
-      : null;
     const songAbs = fs.existsSync(path.join(projectDir, "song.mp3"))
       ? path.join(projectDir, "song.mp3")
       : project.audioPath
       ? path.join(PUBLIC_DIR, project.audioPath.replace(/^\/+/, ""))
       : null;
-
-    const lipsyncAudioSourceAbs = fs.existsSync(defaultVocalsAbs)
-      ? defaultVocalsAbs
-      : vocalStemAbs && fs.existsSync(vocalStemAbs)
-      ? vocalStemAbs
-      : songAbs && fs.existsSync(songAbs)
-      ? songAbs
-      : null;
-
-    const lipSyncScenes = readyScenes.filter((scene) => scene.shotType === "lipsync");
-    const vocalSlices = new Map<number, string>();
-    if (lipSyncScenes.length > 0) {
-      if (!lipsyncAudioSourceAbs) {
-        throw new Error("Lip-sync shots need vocals.wav or the uploaded song audio, but no source audio was found.");
-      }
-      job.currentStep = `Pre-slicing ${lipSyncScenes.length} vocal segments in one FFmpeg pass...`;
-      const preparedSlices = await preSliceLipSyncAudio(lipSyncScenes, lipsyncAudioSourceAbs, projectDir);
-      for (const [orderIndex, slicePath] of preparedSlices) vocalSlices.set(orderIndex, slicePath);
-    }
 
     const orderedClipPaths: Array<string | null> = new Array(readyScenes.length).fill(null);
     const CONCURRENCY = Math.min(8, readyScenes.length);
@@ -2611,18 +2541,6 @@ async function runRenderPipeline(
     const renderSingleScene = async (i: number): Promise<void> => {
       const s = readyScenes[i];
       const shotNum = s.orderIndex + 1;
-      await restorePublicAssetFromSupabase(s.imagePath);
-      const srcImgAbs = path.join(PUBLIC_DIR, String(s.imagePath).replace(/^\/+/, ""));
-      if (!fs.existsSync(srcImgAbs)) {
-        job.scenes[s.id] = {
-          orderIndex: s.orderIndex,
-          shotType: s.shotType,
-          state: "error",
-          label: "Missing keyframe image on disk",
-        };
-        return;
-      }
-
       const duration = Math.max(1, Number((s.endSec - s.startSec).toFixed(2)) || 4.5);
       const rawClipAbs = path.join(projectDir, `raw_clip_${s.orderIndex}.mp4`);
       const finalClipAbs = path.join(projectDir, `clip_${s.orderIndex}.mp4`);
@@ -2632,43 +2550,21 @@ async function runRenderPipeline(
       updateParallelStep();
 
       try {
-        if (s.shotType === "lipsync") {
-          if (!getModalLipsyncConfig()) throw new Error("LTX-2.5 A2Vid is not connected. Configure MODAL_LTX_A2V_URL and MODAL_LTX_A2V_API_TOKEN in Render.");
-          if (!lipsyncAudioSourceAbs) throw new Error(`Shot ${shotNum} is marked 'lipsync', but vocals.wav / song.mp3 was not found.`);
-          job.scenes[s.id] = {
-            orderIndex: s.orderIndex, shotType: s.shotType, state: "rendering",
-            label: "Generating audio-conditioned LTX-2.5 performance...",
-          };
-          const vocalSliceAbs = vocalSlices.get(s.orderIndex);
-          if (!vocalSliceAbs || !fs.existsSync(vocalSliceAbs)) throw new Error(`Pre-sliced vocal audio for Shot ${shotNum} is missing.`);
-          const ratioArg: "9:16" | "1:1" | "16:9" =
-            project.aspectRatio === "9:16" ? "9:16" : project.aspectRatio === "1:1" ? "1:1" : "16:9";
-          const a2vPrompt =
-            (s.motionPrompt || "A cinematic close-up performance of the singer, natural expressive mouth movement while singing, subtle head movement, preserve the face and identity from the reference image") +
-            ". " + getVideoStyle(project.visualStyle).modifiers +
-            " Keep the same singer identity and facial features from the reference image. The supplied vocal audio drives the performance.";
-          await runLtxA2VidWithModal(srcImgAbs, vocalSliceAbs, a2vPrompt, ratioArg, rawClipAbs, shotNum);
-        } else {
-          const motionPrompt =
-            (s.motionPrompt || "Smooth cinematic camera movement, atmospheric music video motion") + ". " + getVideoStyle(project.visualStyle).modifiers;
-          const ratioArg: "9:16" | "1:1" | "16:9" =
-            project.aspectRatio === "9:16"
-              ? "9:16"
-              : project.aspectRatio === "1:1"
-              ? "1:1"
-              : "16:9";
-
-          const modeLabel = "Animating via LTX-2.5 on Modal...";
-
-          job.scenes[s.id] = {
-            orderIndex: s.orderIndex,
-            shotType: s.shotType,
-            state: "rendering",
-            label: modeLabel,
-          };
-
-          await generateVideoWithModalLtx(srcImgAbs, motionPrompt, ratioArg, rawClipAbs);
-        }
+        const prompt = [
+          s.imagePrompt || "Cinematic music video scene",
+          s.motionPrompt || "Dynamic, coherent camera movement",
+          getVideoStyle(project.visualStyle).modifiers,
+          "Create a complete moving video scene directly from this text prompt. Do not require or expect a reference image.",
+        ].filter(Boolean).join(". ");
+        const ratioArg: "9:16" | "1:1" | "16:9" =
+          project.aspectRatio === "9:16" ? "9:16" : project.aspectRatio === "1:1" ? "1:1" : "16:9";
+        job.scenes[s.id] = {
+          orderIndex: s.orderIndex,
+          shotType: s.shotType,
+          state: "rendering",
+          label: "Generating video directly from the storyboard text with LTX-2.5...",
+        };
+        await generateVideoWithModalLtx(prompt, ratioArg, rawClipAbs);
 
         // Trim/scale downloaded clip to exact (endSec - startSec) at 24fps (1920x1080 or 1080x1920)
         job.scenes[s.id] = {
@@ -2887,22 +2783,10 @@ app.post("/api/projects/:id/render", async (req: Request, res: Response) => {
       return;
     }
 
-    const missingKeyframes = await getMissingProjectKeyframes(project.scenes);
-    if (missingKeyframes.length > 0) {
-      const missingList = missingKeyframes.map((scene) => `Shot ${String(scene.shotNumber).padStart(2, "0")} — ${scene.label}`).join("; ");
-      res.status(409).json({
-        error: `Render not started. ${missingKeyframes.length} of ${project.scenes.length} scenes are missing a saved keyframe image: ${missingList}. Generate or upload these keyframes, then try rendering again.`,
-        missingScenes: missingKeyframes,
-        missingSceneIds: missingKeyframes.map((scene) => scene.id),
-        missingShotNumbers: missingKeyframes.map((scene) => scene.shotNumber),
-      });
-      return;
-    }
     const readyScenes = project.scenes;
     if (project.audioPath) await restorePublicAssetFromSupabase(project.audioPath);
-    if (project.vocalStemPath) await restorePublicAssetFromSupabase(project.vocalStemPath);
-    if (!getModalLipsyncConfig() && readyScenes.some((scene) => scene.shotType === "lipsync")) {
-      res.status(400).json({ error: "LTX-2.5 A2Vid is not connected. Add MODAL_LTX_A2V_URL and MODAL_LTX_A2V_API_TOKEN in Render." });
+    if (!getModalLtxConfig()) {
+      res.status(400).json({ error: "LTX text-to-video is not connected. Configure MODAL_LTX_URL and MODAL_LTX_API_TOKEN in Render." });
       return;
     }
 

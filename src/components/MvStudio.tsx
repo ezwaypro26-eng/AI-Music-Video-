@@ -236,7 +236,6 @@ export const MvStudio: React.FC<MvStudioProps> = ({
   const [savingMeta, setSavingMeta] = useState(false);
   const [splitting, setSplitting] = useState(false);
   const [generatingStoryboard, setGeneratingStoryboard] = useState(false);
-  const [generatingKeyframes, setGeneratingKeyframes] = useState(false);
   const [renderingVideo, setRenderingVideo] = useState(false);
   const [renderQualityMode, setRenderQualityMode] = useState<RenderQualityMode>("turbo");
   const [renderJob, setRenderJob] = useState<RenderJob | null>(null);
@@ -689,60 +688,6 @@ export const MvStudio: React.FC<MvStudioProps> = ({
     }
   };
 
-  const handleGenerateAllKeyframes = async () => {
-    if (!activeProject) return;
-    setError(null);
-    setStatusNotice(null);
-    setGeneratingKeyframes(true);
-    setProcessingStage(
-      `Generating ${activeProject.scenes.length} consistent keyframes sequentially through the single FLUX GPU worker and saving to public/projects/${activeProject.id}/...`
-    );
-
-    const projectId = activeProject.id;
-    const total = activeProject.scenes.length;
-    const generationStartedAt = Date.now();
-    const updateProgress = async () => {
-      try {
-        const progressRes = await fetch("/api/projects");
-        if (!progressRes.ok) return;
-        const progressData = await progressRes.json();
-        const latest = (progressData.projects || []).find((project: Project) => project.id === projectId);
-        if (!latest) return;
-        onProjectUpdated(latest);
-        const ready = latest.scenes.filter((scene: Scene) => scene.status === "ready" && Boolean(scene.imagePath)).length;
-        const generating = latest.scenes.filter((scene: Scene) => scene.status === "generating").length;
-        const failed = latest.scenes.filter((scene: Scene) => scene.status === "error").length;
-        const elapsedSeconds = Math.max(1, (Date.now() - generationStartedAt) / 1000);
-        const averageSecondsPerFrame = ready > 0 ? elapsedSeconds / ready : 0;
-        const remainingSeconds = Math.ceil(averageSecondsPerFrame * Math.max(0, total - ready));
-        const eta = ready > 0 && remainingSeconds > 0
-          ? ` • about ${Math.ceil(remainingSeconds / 60)} min remaining`
-          : "";
-        setProcessingStage(`Generating keyframes... ${ready}/${total} complete${generating ? ` • ${generating} in progress` : ""}${failed ? ` • ${failed} failed (Retry available)` : ""}${eta}`);
-      } catch {
-        // Ignore temporary polling errors; the generation request remains authoritative.
-      }
-    };
-    void updateProgress();
-    const progressTimer = window.setInterval(updateProgress, 2500);
-    try {
-      const res = await fetch(`/api/projects/${projectId}/generate-keyframes`, {
-        method: "POST",
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to generate all keyframes.");
-      onProjectUpdated(data.project);
-      setStatusNotice(
-        `Generated all ${data.project.scenes.length} keyframes with consistent artist identity.`
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to generate all keyframes.");
-    } finally {
-      window.clearInterval(progressTimer);
-      setGeneratingKeyframes(false);
-      setProcessingStage(null);
-    }
-  };
 
   const handleSplitLyrics = async (options: { useAiDirector?: boolean; useWhisperTimestamps?: boolean }) => {
     if (!activeProject) return;
@@ -930,14 +875,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
       const data = await res.json();
       if (!res.ok) {
         setRenderingVideo(false);
-        const missingScenes = Array.isArray(data.missingScenes)
-          ? data.missingScenes.map((scene: { shotNumber: number; label?: string }) =>
-              `Shot ${String(scene.shotNumber).padStart(2, "0")}${scene.label ? ` — ${scene.label}` : ""}`
-            ).join("\n")
-          : "";
-        throw new Error(missingScenes
-          ? `Render blocked. These scenes need keyframe images saved on disk:\n${missingScenes}\nGenerate or upload the missing keyframes, then render again.`
-          : data.error || "Failed to start music video render.");
+        throw new Error(data.error || "Failed to start music video render.");
       }
       if (data.job) {
         setRenderJob(data.job);
@@ -969,7 +907,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
             MV Studio
           </h1>
           <p className="text-sm sm:text-base text-zinc-400 max-w-2xl">
-            Cast an artist, analyze your Suno song, run GPT-4o AI Director, generate consistent Flux Pro Kontext keyframes, and assemble MP4s.
+            Analyze your song once, build a timed storyboard, and generate each video scene directly from text with LTX-2.5.
           </p>
         </div>
 
@@ -1001,7 +939,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
       </div>
 
       {/* Prominent Processing Spinner Banner */}
-      {(analyzingAudio || generatingStoryboard || generatingKeyframes || processingStage) && (
+      {(analyzingAudio || generatingStoryboard || processingStage) && (
         <div
           role="status"
           aria-live="polite"
@@ -1343,7 +1281,7 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
           <div className="space-y-1.5 max-w-md">
             <h2 className="text-lg font-semibold text-zinc-100">No music video projects yet</h2>
             <p className="text-sm text-zinc-400">
-              Create your first project to upload a song, run GPT-4o AI Director, and generate character-consistent keyframes.
+              Create your first project to upload a song, build a timed storyboard, and generate video directly from scene prompts.
             </p>
           </div>
           {!newProjectOpen && (
@@ -1379,10 +1317,8 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
               {
                 id: "step-keyframes",
                 num: "03",
-                label: "Keyframes",
-                done:
-                  activeProject.scenes.length > 0 &&
-                  activeProject.scenes.every((s) => Boolean(s.imagePath)),
+                label: "LTX Scenes",
+                done: activeProject.scenes.length > 0,
               },
               {
                 id: "step-render",
@@ -2052,7 +1988,7 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
               <div className="flex flex-wrap items-center gap-3">
                 <button
                   type="button"
-                  disabled={generatingStoryboard || generatingKeyframes}
+                  disabled={generatingStoryboard}
                   onClick={requestGenerateStoryboard}
                   className="min-h-[50px] px-6 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-zinc-950 text-sm sm:text-base font-semibold transition-colors flex items-center gap-2"
                 >
@@ -2116,39 +2052,20 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
           </section>
           </div>
 
-          {/* STEP 03: Storyboard Grid + Generate All Keyframes */}
+          {/* STEP 03: Storyboard scenes for direct text-to-video rendering */}
           <section id="step-keyframes" className="space-y-5 scroll-mt-6">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-zinc-800/80 pb-4">
               <div>
                 <span className="font-mono text-xs text-amber-400">STEP 03</span>
                 <h2 className="text-xl font-semibold text-zinc-100 mt-0.5">
-                  Storyboard Grid &amp; Keyframes ({activeProject.scenes.length} shots)
+                  Storyboard Scenes ({activeProject.scenes.length} shots)
                 </h2>
                 <p className="text-xs sm:text-sm text-zinc-400">
-                  Generates character-locked frames with up to 8 staggered FLUX requests (250ms dispatch spacing), saved to <span className="font-mono text-zinc-300">public/projects/{activeProject.id}/</span>
+                  These scene prompts go straight to LTX-2.5. No generated keyframe images are required.
                 </p>
               </div>
 
-              {activeProject.scenes.length > 0 && (
-                <button
-                  type="button"
-                  disabled={generatingKeyframes || generatingStoryboard || renderingVideo}
-                  onClick={handleGenerateAllKeyframes}
-                  className="min-h-[50px] px-6 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-zinc-950 text-sm sm:text-base font-semibold transition-colors flex items-center justify-center gap-2.5 whitespace-nowrap shrink-0"
-                >
-                  {generatingKeyframes ? (
-                    <>
-                      <Loader2 className="w-5 h-5 animate-spin" />
-                      <span>Generating All Keyframes...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="w-5 h-5" />
-                      <span>Generate All Keyframes</span>
-                    </>
-                  )}
-                </button>
-              )}
+
             </div>
 
             {activeProject.scenes.length === 0 ? (
@@ -2338,7 +2255,7 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                           <button
                             type="button"
-                            disabled={Boolean(busy) || generatingKeyframes}
+                            disabled={Boolean(busy)}
                             onClick={() => handleGenerateSceneFrame(scene.id)}
                             className="min-h-[44px] px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-zinc-950 text-xs sm:text-sm font-semibold transition-colors flex items-center justify-center gap-2"
                           >
@@ -2495,11 +2412,11 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                   <span>Render Final Music Video</span>
                 </h2>
                 <p className="text-xs sm:text-sm text-zinc-400 mt-0.5 tabular-nums">
-                  {activeProject.scenes.filter((s) => Boolean(s.imagePath)).length} / {activeProject.scenes.length} keyframes ready
+                  {activeProject.scenes.length} storyboard scenes ready for LTX-2.5 text-to-video
                   <span aria-hidden="true"> · </span>
-                  {activeProject.scenes.filter((s) => s.shotType === "lipsync").length} lipsync (sync-lipsync)
+                  {activeProject.scenes.filter((s) => s.shotType === "lipsync").length} performance-framed shots
                   <span aria-hidden="true"> · </span>
-                  {activeProject.scenes.filter((s) => s.shotType !== "lipsync").length} b-roll
+                  {activeProject.scenes.filter((s) => s.shotType !== "lipsync").length} story shots
                   {activeProject.scenes.length > 0 && (
                     <>
                       <span aria-hidden="true"> · </span>
@@ -2510,13 +2427,16 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                     </>
                   )}
                 </p>
+                <p className="text-xs text-zinc-500 mt-2">
+                  The original uploaded song is added to the final MP4. LTX generates scenes from text; generated mouth movements are not synchronized to the imported vocals.
+                </p>
               </div>
-              <span className="text-xs text-zinc-400 font-mono shrink-0">1 FLUX GPU worker · sequential keyframes</span>
+              <span className="text-xs text-zinc-400 font-mono shrink-0">LTX-2.5 · direct text-to-video</span>
             </div>
 
             <div className="space-y-2">
               <span className="block text-xs font-medium text-zinc-300">
-                Choose B-Roll Video Engine
+                Choose Video Engine
               </span>
               <div className="grid grid-cols-1 gap-2.5">
                 {(
@@ -2524,7 +2444,7 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                     {
                       id: "turbo",
                       title: "LTX-2.5 on Modal",
-                      meta: "Image-to-video · serverless GPU",
+                      meta: "Text-to-video · serverless GPU",
                     },
                   ] as const
                 ).map((preset) => {
@@ -2553,7 +2473,7 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
 
             <button
               type="button"
-              disabled={renderingVideo || generatingStoryboard || generatingKeyframes}
+              disabled={renderingVideo || generatingStoryboard}
               onClick={handleRenderVideo}
               className="w-full min-h-[54px] px-6 py-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-zinc-950 font-semibold text-base transition-colors flex items-center justify-center gap-2.5"
             >
@@ -2762,7 +2682,7 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
               <button
                 type="button"
                 onClick={proceedWithSectionStoryboard}
-                disabled={generatingStoryboard || generatingKeyframes}
+                disabled={generatingStoryboard}
                 className="min-h-[46px] rounded-xl bg-amber-500 px-5 text-sm font-semibold text-zinc-950 hover:bg-amber-400 disabled:opacity-60"
               >
                 Proceed
