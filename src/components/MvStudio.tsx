@@ -2095,7 +2095,6 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                   const busy = sceneBusy[scene.id];
                   const activeShotType = String(draft.shotType ?? scene.shotType ?? "broll");
                   const isLipsync = activeShotType.toLowerCase() === "lipsync";
-                  const cacheBust = new Date(scene.updatedAt).getTime();
                   const liveStatus = renderJob?.scenes?.[scene.id];
 
                   return (
