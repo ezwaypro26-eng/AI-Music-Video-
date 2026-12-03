@@ -143,7 +143,6 @@ async function generateVideoWithModalLtx(
     throw new Error("Modal LTX text-to-video is not connected. Configure MODAL_LTX_URL and MODAL_LTX_API_TOKEN in Render.");
   }
   if (!prompt.trim()) throw new Error("This storyboard scene has no text prompt.");
-
   const submitResponse = await fetch(`${config.url}/submit`, {
     method: "POST",
     headers: { authorization: `Bearer ${config.token}`, "content-type": "application/json" },
@@ -153,16 +152,13 @@ async function generateVideoWithModalLtx(
     const detail = await submitResponse.text();
     throw new Error(`Modal LTX text-to-video could not accept the scene (${submitResponse.status}): ${detail.slice(0, 500)}`);
   }
-
   const submitted = (await submitResponse.json()) as { call_id?: string };
   if (!submitted.call_id) throw new Error("Modal LTX did not return a generation job ID.");
-
   const deadline = Date.now() + 45 * 60 * 1000;
   while (Date.now() < deadline) {
-    const resultResponse = await fetch(
-      `${config.url}/result/${encodeURIComponent(submitted.call_id)}`,
-      { headers: { authorization: `Bearer ${config.token}` } }
-    );
+    const resultResponse = await fetch(`${config.url}/result/${encodeURIComponent(submitted.call_id)}`, {
+      headers: { authorization: `Bearer ${config.token}` },
+    });
     if (!resultResponse.ok) {
       const detail = await resultResponse.text();
       throw new Error(`Modal LTX scene failed (${resultResponse.status}): ${detail.slice(0, 500)}`);
@@ -426,7 +422,8 @@ async function separateVocalsWithModalDemucs(audioAbsPath: string, projectDir: s
       if (vocalsBuffer.length < 1024) throw new Error("Modal Demucs returned an empty vocal stem.");
       const vocalsPath = path.join(projectDir, "vocals.wav");
       fs.writeFileSync(vocalsPath, vocalsBuffer);
-      await mirrorPublicAssetToSupabase(`/projects/${path.basename(projectDir)}/vocals.wav`);      return `/projects/${path.basename(projectDir)}/vocals.wav`;
+      await mirrorPublicAssetToSupabase(`/projects/${path.basename(projectDir)}/vocals.wav`);
+      return `/projects/${path.basename(projectDir)}/vocals.wav`;
     }
     const status = (await resultResponse.json()) as { status?: string; detail?: string };
     if (status.status === "failed") throw new Error(status.detail || "Demucs separation failed.");
@@ -448,6 +445,7 @@ function getDimensionsForAspectRatio(aspectRatio: string): { width: number; heig
   if (aspectRatio === "1:1") return { width: 1024, height: 1024 };
   return { width: 1360, height: 768 };
 }
+
 async function generateImageWithModalFlux(params: {
   model: "flux-dev" | "flux-kontext";
   prompt: string;
@@ -874,7 +872,8 @@ app.get("/api/characters", async (_req: Request, res: Response) => {
     const characters = await prisma.character.findMany({
       orderBy: { createdAt: "desc" },
       include: { _count: { select: { projects: true } } },
-    });    const withPortraitUrls = await Promise.all(characters.map(async (character) => ({
+    });
+    const withPortraitUrls = await Promise.all(characters.map(async (character) => ({
       ...character,
       refImagePath: character.refImagePath.startsWith("characters/")
         ? await createNocturneSignedUrl(character.refImagePath)
@@ -896,7 +895,8 @@ app.post("/api/characters/upload", uploadCharacterPhoto.single("photo"), async (
 
     if (!file) {
       res.status(400).json({ error: "Please select or drop a reference portrait photo." });
-      return;    }
+      return;
+    }
     if (!name) {
       res.status(400).json({ error: "Artist name is required." });
       return;
@@ -1322,7 +1322,8 @@ app.post("/api/projects/:id/analyze-audio", uploadAudioTrack.single("file"), asy
               word.endSec > word.startSec
             )
           : [];
-        if (!text || chunkWords.length === 0) return null;        return {
+        if (!text || chunkWords.length === 0) return null;
+        return {
           orderIndex: idx,
           startSec: chunkWords[0].startSec,
           endSec: chunkWords[chunkWords.length - 1].endSec,
@@ -1345,7 +1346,8 @@ app.post("/api/projects/:id/analyze-audio", uploadAudioTrack.single("file"), asy
       throw new Error(
         `Whisper returned ${normalizedWords.length} word occurrences but the phrase segments did not preserve every occurrence exactly once (${segmentedWordCount} assigned). Audio analysis was stopped to prevent missing or duplicated lyric timing.`
       );
-    }    for (let index = 1; index < segments.length; index++) {
+    }
+    for (let index = 1; index < segments.length; index++) {
       if (segments[index].startSec !== segments[index - 1].endSec) {
         throw new Error("Whisper lyric segments are not sequential and contiguous. Audio analysis was stopped rather than saving duplicate or overlapping segment timestamps.");
       }
@@ -1770,7 +1772,8 @@ app.post("/api/projects/:id/generate-storyboard", async (req: Request, res: Resp
     const nextAspectRatio =
       req.body?.aspectRatio !== undefined && ["16:9", "9:16", "1:1"].includes(req.body.aspectRatio)
         ? String(req.body.aspectRatio)
-        : existingProject.aspectRatio;    const nextVideoType =
+        : existingProject.aspectRatio;
+    const nextVideoType =
       req.body?.videoType !== undefined
         ? normalizeVideoType(req.body.videoType)
         : normalizeVideoType(existingProject.videoType);
@@ -1794,7 +1797,8 @@ app.post("/api/projects/:id/generate-storyboard", async (req: Request, res: Resp
         rawLyrics,
         aspectRatio: nextAspectRatio,
         videoType: nextVideoType,
-        visualStyle: nextVisualStyle,        characterId: nextCharacterId,
+        visualStyle: nextVisualStyle,
+        characterId: nextCharacterId,
         castMembers: { deleteMany: {}, create: nextCastMembers },
       },
       include: { character: true, ...projectCastInclude },
@@ -2218,7 +2222,8 @@ async function generateSceneWithProjectCast(params: {
     aspectRatio: params.aspectRatio,
     imagePrompt: (lockedVisuals ? "GROUP CAST LOCK: " + lockedVisuals + ". " : "") + params.imagePrompt,
     lyricSegment: params.lyricSegment,
-    characterName: primary?.artist.name || null,    characterVisualPrompt: primary?.artist.visualPrompt || null,
+    characterName: primary?.artist.name || null,
+    characterVisualPrompt: primary?.artist.visualPrompt || null,
     characterRefPath: primary?.artist.refImagePath || null,
   });
 }
@@ -2244,6 +2249,7 @@ app.post("/api/projects/:id/generate-keyframes", async (req: Request, res: Respo
       res.status(400).json({ error: "Generate or add storyboard scenes first." });
       return;
     }
+
     // FLUX runs on one A100 container; process one keyframe at a time.
     for (const scene of project.scenes) {
       await prisma.scene.update({ where: { id: scene.id }, data: { status: "generating" } });
@@ -2587,6 +2593,7 @@ async function runRenderPipeline(
         ]);
 
         if (fs.existsSync(rawClipAbs)) fs.unlinkSync(rawClipAbs);
+
         orderedClipPaths[i] = finalClipAbs;
         await mirrorPublicAssetToSupabase(`/projects/${project.id}/clip_${s.orderIndex}.mp4`);
         await prisma.scene.update({
@@ -2647,7 +2654,8 @@ async function runRenderPipeline(
     );
 
     const finalOutAbs = path.join(projectDir, "final.mp4");
-    const hasSong = Boolean(songAbs && fs.existsSync(songAbs));    const timelineStartSec = Math.max(0, Number(readyScenes[0]?.startSec) || 0);
+    const hasSong = Boolean(songAbs && fs.existsSync(songAbs));
+    const timelineStartSec = Math.max(0, Number(readyScenes[0]?.startSec) || 0);
 
     if (hasSong && songAbs) {
       await execFileAsync("ffmpeg", [
