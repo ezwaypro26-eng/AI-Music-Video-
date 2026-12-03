@@ -448,7 +448,6 @@ export const MvStudio: React.FC<MvStudioProps> = ({
     }
     return null;
   }, [songDurationSec, timestampSegments, activeProject?.scenes]);
-
   const clampedSectionEndSec = useMemo(() => {
     const minEnd = Number((sectionStartSec + 4).toFixed(1));
     const maxEnd = effectiveDurationSec ? Math.max(minEnd, effectiveDurationSec) : Math.max(minEnd, sectionEndSec);
@@ -897,8 +896,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
       formData.append("photo", file);
       const res = await fetch(`/api/scenes/${sceneId}/upload-image`, {
         method: "POST",
-        body: formData,
-      });
+        body: formData,      });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Scene image upload failed.");
       onProjectUpdated({
@@ -930,14 +928,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
       const data = await res.json();
       if (!res.ok) {
         setRenderingVideo(false);
-        const missingScenes = Array.isArray(data.missingScenes)
-          ? data.missingScenes.map((scene: { shotNumber: number; label?: string }) =>
-              `Shot ${String(scene.shotNumber).padStart(2, "0")}${scene.label ? ` — ${scene.label}` : ""}`
-            ).join("\n")
-          : "";
-        throw new Error(missingScenes
-          ? `Render blocked. These scenes need keyframe images saved on disk:\n${missingScenes}\nGenerate or upload the missing keyframes, then render again.`
-          : data.error || "Failed to start music video render.");
+        throw new Error(data.error || "Failed to start music video render.");
       }
       if (data.job) {
         setRenderJob(data.job);
@@ -969,7 +960,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
             MV Studio
           </h1>
           <p className="text-sm sm:text-base text-zinc-400 max-w-2xl">
-            Cast an artist, analyze your Suno song, run GPT-4o AI Director, generate consistent Flux Pro Kontext keyframes, and assemble MP4s.
+            Analyze your song once, build a timed storyboard, and generate each video scene directly from text with LTX-2.5.
           </p>
         </div>
 
@@ -1343,12 +1334,11 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
           <div className="space-y-1.5 max-w-md">
             <h2 className="text-lg font-semibold text-zinc-100">No music video projects yet</h2>
             <p className="text-sm text-zinc-400">
-              Create your first project to upload a song, run GPT-4o AI Director, and generate character-consistent keyframes.
+              Create your first project to upload a song, build a timed storyboard, and generate video directly from scene prompts.
             </p>
           </div>
           {!newProjectOpen && (
-            <button
-              type="button"
+            <button              type="button"
               onClick={() => onToggleNewProject(true)}
               className="min-h-[48px] px-6 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-sm transition-colors"
             >
@@ -1797,8 +1787,7 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                             }`}
                           >
                             Start
-                          </button>
-                          <button
+                          </button>                          <button
                             type="button"
                             onClick={() => {
                               const nextEnd = Number(seg.endSec.toFixed(1));
@@ -2116,39 +2105,20 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
           </section>
           </div>
 
-          {/* STEP 03: Storyboard Grid + Generate All Keyframes */}
+          {/* STEP 03: Storyboard scenes for direct text-to-video rendering */}
           <section id="step-keyframes" className="space-y-5 scroll-mt-6">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-zinc-800/80 pb-4">
               <div>
                 <span className="font-mono text-xs text-amber-400">STEP 03</span>
                 <h2 className="text-xl font-semibold text-zinc-100 mt-0.5">
-                  Storyboard Grid &amp; Keyframes ({activeProject.scenes.length} shots)
+                  Storyboard Scenes ({activeProject.scenes.length} shots)
                 </h2>
                 <p className="text-xs sm:text-sm text-zinc-400">
-                  Generates character-locked frames with up to 8 staggered FLUX requests (250ms dispatch spacing), saved to <span className="font-mono text-zinc-300">public/projects/{activeProject.id}/</span>
+                  These scene prompts go straight to LTX-2.5. No generated keyframe images are required.
                 </p>
               </div>
 
-              {activeProject.scenes.length > 0 && (
-                <button
-                  type="button"
-                  disabled={generatingKeyframes || generatingStoryboard || renderingVideo}
-                  onClick={handleGenerateAllKeyframes}
-                  className="min-h-[50px] px-6 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-zinc-950 text-sm sm:text-base font-semibold transition-colors flex items-center justify-center gap-2.5 whitespace-nowrap shrink-0"
-                >
-                  {generatingKeyframes ? (
-                    <>
-                      <Loader2 className="w-5 h-5 animate-spin" />
-                      <span>Generating All Keyframes...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="w-5 h-5" />
-                      <span>Generate All Keyframes</span>
-                    </>
-                  )}
-                </button>
-              )}
+
             </div>
 
             {activeProject.scenes.length === 0 ? (
@@ -2247,8 +2217,7 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                                 : liveStatus?.state === "done" || scene.videoPath
                                 ? "bg-emerald-950/30 border-emerald-700/50 text-emerald-200"
                                 : "bg-zinc-950 border-zinc-800 text-zinc-400"
-                            }`}
-                          >
+                            }`}                          >
                             <span className="truncate font-medium">
                               {liveStatus ? liveStatus.label : "Rendered clip ready"}
                             </span>
@@ -2495,7 +2464,7 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                   <span>Render Final Music Video</span>
                 </h2>
                 <p className="text-xs sm:text-sm text-zinc-400 mt-0.5 tabular-nums">
-                  {activeProject.scenes.filter((s) => Boolean(s.imagePath)).length} / {activeProject.scenes.length} keyframes ready
+                  {activeProject.scenes.length} storyboard scenes ready for LTX-2.5 text-to-video
                   <span aria-hidden="true"> · </span>
                   {activeProject.scenes.filter((s) => s.shotType === "lipsync").length} lipsync (sync-lipsync)
                   <span aria-hidden="true"> · </span>
@@ -2511,7 +2480,7 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                   )}
                 </p>
               </div>
-              <span className="text-xs text-zinc-400 font-mono shrink-0">1 FLUX GPU worker · sequential keyframes</span>
+              <span className="text-xs text-zinc-400 font-mono shrink-0">LTX-2.5 · direct text-to-video</span>
             </div>
 
             <div className="space-y-2">
@@ -2697,8 +2666,7 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
           className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-4"
           role="presentation"
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setConfirmSectionStoryboard(false);
-          }}
+            if (event.target === event.currentTarget) setConfirmSectionStoryboard(false);          }}
         >
           <section
             role="dialog"
