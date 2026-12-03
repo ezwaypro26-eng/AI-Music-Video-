@@ -2414,9 +2414,9 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                 <p className="text-xs sm:text-sm text-zinc-400 mt-0.5 tabular-nums">
                   {activeProject.scenes.length} storyboard scenes ready for LTX-2.5 text-to-video
                   <span aria-hidden="true"> · </span>
-                  {activeProject.scenes.filter((s) => s.shotType === "lipsync").length} lipsync (sync-lipsync)
+                  {activeProject.scenes.filter((s) => s.shotType === "lipsync").length} performance-framed shots
                   <span aria-hidden="true"> · </span>
-                  {activeProject.scenes.filter((s) => s.shotType !== "lipsync").length} b-roll
+                  {activeProject.scenes.filter((s) => s.shotType !== "lipsync").length} story shots
                   {activeProject.scenes.length > 0 && (
                     <>
                       <span aria-hidden="true"> · </span>
@@ -2427,13 +2427,16 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                     </>
                   )}
                 </p>
+                <p className="text-xs text-zinc-500 mt-2">
+                  The original uploaded song is added to the final MP4. LTX generates scenes from text; generated mouth movements are not synchronized to the imported vocals.
+                </p>
               </div>
               <span className="text-xs text-zinc-400 font-mono shrink-0">LTX-2.5 · direct text-to-video</span>
             </div>
 
             <div className="space-y-2">
               <span className="block text-xs font-medium text-zinc-300">
-                Choose B-Roll Video Engine
+                Choose Video Engine
               </span>
               <div className="grid grid-cols-1 gap-2.5">
                 {(
@@ -2441,7 +2444,7 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                     {
                       id: "turbo",
                       title: "LTX-2.5 on Modal",
-                      meta: "Image-to-video · serverless GPU",
+                      meta: "Text-to-video · serverless GPU",
                     },
                   ] as const
                 ).map((preset) => {
