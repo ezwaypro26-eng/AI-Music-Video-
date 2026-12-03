@@ -236,7 +236,6 @@ export const MvStudio: React.FC<MvStudioProps> = ({
   const [savingMeta, setSavingMeta] = useState(false);
   const [splitting, setSplitting] = useState(false);
   const [generatingStoryboard, setGeneratingStoryboard] = useState(false);
-  const [generatingKeyframes, setGeneratingKeyframes] = useState(false);
   const [renderingVideo, setRenderingVideo] = useState(false);
   const [renderQualityMode, setRenderQualityMode] = useState<RenderQualityMode>("turbo");
   const [renderJob, setRenderJob] = useState<RenderJob | null>(null);
@@ -689,60 +688,6 @@ export const MvStudio: React.FC<MvStudioProps> = ({
     }
   };
 
-  const handleGenerateAllKeyframes = async () => {
-    if (!activeProject) return;
-    setError(null);
-    setStatusNotice(null);
-    setGeneratingKeyframes(true);
-    setProcessingStage(
-      `Generating ${activeProject.scenes.length} consistent keyframes sequentially through the single FLUX GPU worker and saving to public/projects/${activeProject.id}/...`
-    );
-
-    const projectId = activeProject.id;
-    const total = activeProject.scenes.length;
-    const generationStartedAt = Date.now();
-    const updateProgress = async () => {
-      try {
-        const progressRes = await fetch("/api/projects");
-        if (!progressRes.ok) return;
-        const progressData = await progressRes.json();
-        const latest = (progressData.projects || []).find((project: Project) => project.id === projectId);
-        if (!latest) return;
-        onProjectUpdated(latest);
-        const ready = latest.scenes.filter((scene: Scene) => scene.status === "ready" && Boolean(scene.imagePath)).length;
-        const generating = latest.scenes.filter((scene: Scene) => scene.status === "generating").length;
-        const failed = latest.scenes.filter((scene: Scene) => scene.status === "error").length;
-        const elapsedSeconds = Math.max(1, (Date.now() - generationStartedAt) / 1000);
-        const averageSecondsPerFrame = ready > 0 ? elapsedSeconds / ready : 0;
-        const remainingSeconds = Math.ceil(averageSecondsPerFrame * Math.max(0, total - ready));
-        const eta = ready > 0 && remainingSeconds > 0
-          ? ` • about ${Math.ceil(remainingSeconds / 60)} min remaining`
-          : "";
-        setProcessingStage(`Generating keyframes... ${ready}/${total} complete${generating ? ` • ${generating} in progress` : ""}${failed ? ` • ${failed} failed (Retry available)` : ""}${eta}`);
-      } catch {
-        // Ignore temporary polling errors; the generation request remains authoritative.
-      }
-    };
-    void updateProgress();
-    const progressTimer = window.setInterval(updateProgress, 2500);
-    try {
-      const res = await fetch(`/api/projects/${projectId}/generate-keyframes`, {
-        method: "POST",
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to generate all keyframes.");
-      onProjectUpdated(data.project);
-      setStatusNotice(
-        `Generated all ${data.project.scenes.length} keyframes with consistent artist identity.`
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to generate all keyframes.");
-    } finally {
-      window.clearInterval(progressTimer);
-      setGeneratingKeyframes(false);
-      setProcessingStage(null);
-    }
-  };
 
   const handleSplitLyrics = async (options: { useAiDirector?: boolean; useWhisperTimestamps?: boolean }) => {
     if (!activeProject) return;
@@ -994,7 +939,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
       </div>
 
       {/* Prominent Processing Spinner Banner */}
-      {(analyzingAudio || generatingStoryboard || generatingKeyframes || processingStage) && (
+      {(analyzingAudio || generatingStoryboard || processingStage) && (
         <div
           role="status"
           aria-live="polite"
@@ -2043,7 +1988,7 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
               <div className="flex flex-wrap items-center gap-3">
                 <button
                   type="button"
-                  disabled={generatingStoryboard || generatingKeyframes}
+                  disabled={generatingStoryboard}
                   onClick={requestGenerateStoryboard}
                   className="min-h-[50px] px-6 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-zinc-950 text-sm sm:text-base font-semibold transition-colors flex items-center gap-2"
                 >
@@ -2310,7 +2255,7 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                           <button
                             type="button"
-                            disabled={Boolean(busy) || generatingKeyframes}
+                            disabled={Boolean(busy)}
                             onClick={() => handleGenerateSceneFrame(scene.id)}
                             className="min-h-[44px] px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-zinc-950 text-xs sm:text-sm font-semibold transition-colors flex items-center justify-center gap-2"
                           >
@@ -2525,7 +2470,7 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
 
             <button
               type="button"
-              disabled={renderingVideo || generatingStoryboard || generatingKeyframes}
+              disabled={renderingVideo || generatingStoryboard}
               onClick={handleRenderVideo}
               className="w-full min-h-[54px] px-6 py-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-zinc-950 font-semibold text-base transition-colors flex items-center justify-center gap-2.5"
             >
@@ -2734,7 +2679,7 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
               <button
                 type="button"
                 onClick={proceedWithSectionStoryboard}
-                disabled={generatingStoryboard || generatingKeyframes}
+                disabled={generatingStoryboard}
                 className="min-h-[46px] rounded-xl bg-amber-500 px-5 text-sm font-semibold text-zinc-950 hover:bg-amber-400 disabled:opacity-60"
               >
                 Proceed
