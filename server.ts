@@ -1038,13 +1038,23 @@ app.delete("/api/characters/:id", async (req: Request, res: Response) => {
 // ---------- MV Studio: Projects ----------
 app.get("/api/projects", async (_req: Request, res: Response) => {
   try {
-    const projects = await prisma.project.findMany({
+    const rows = await prisma.project.findMany({
       orderBy: { updatedAt: "desc" },
       include: {
         character: true,
         ...projectCastInclude,
         scenes: { orderBy: { orderIndex: "asc" } },
       },
+    });
+    // Keep the newest row for each visible project identity. The query is newest-first.
+    const seenProjectLabels = new Set<string>();
+    const projects = rows.filter((project) => {
+      const title = String(project.title || "").trim().replace(/\s+/g, " ").toLocaleLowerCase();
+      const aspectRatio = String(project.aspectRatio || "16:9").trim();
+      const key = `${title}::${aspectRatio}`;
+      if (seenProjectLabels.has(key)) return false;
+      seenProjectLabels.add(key);
+      return true;
     });
     res.json({ projects });
   } catch (err) {
