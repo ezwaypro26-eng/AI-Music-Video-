@@ -447,7 +447,9 @@ export const MvStudio: React.FC<MvStudioProps> = ({
       return Number(Math.max(...activeProject.scenes.map((s) => s.endSec)).toFixed(1));
     }
     return null;
-  }, [songDurationSec, timestampSegments, activeProject?.scenes]);  const clampedSectionEndSec = useMemo(() => {
+  }, [songDurationSec, timestampSegments, activeProject?.scenes]);
+
+  const clampedSectionEndSec = useMemo(() => {
     const minEnd = Number((sectionStartSec + 4).toFixed(1));
     const maxEnd = effectiveDurationSec ? Math.max(minEnd, effectiveDurationSec) : Math.max(minEnd, sectionEndSec);
     return Number(Math.min(maxEnd, Math.max(minEnd, sectionEndSec)).toFixed(1));
@@ -895,8 +897,10 @@ export const MvStudio: React.FC<MvStudioProps> = ({
       formData.append("photo", file);
       const res = await fetch(`/api/scenes/${sceneId}/upload-image`, {
         method: "POST",
-        body: formData,      });
-      const data = await res.json();      if (!res.ok) throw new Error(data.error || "Scene image upload failed.");
+        body: formData,
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Scene image upload failed.");
       onProjectUpdated({
         ...activeProject,
         scenes: activeProject.scenes.map((s) => (s.id === sceneId ? data.scene : s)),
@@ -1336,7 +1340,8 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
             </p>
           </div>
           {!newProjectOpen && (
-            <button              type="button"
+            <button
+              type="button"
               onClick={() => onToggleNewProject(true)}
               className="min-h-[48px] px-6 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-sm transition-colors"
             >
@@ -1345,7 +1350,8 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
           )}
         </div>
       ) : (
-        <div className="space-y-8">          {/* Production Workflow Navigator (Strict 01 -> 05 Order) */}
+        <div className="space-y-8">
+          {/* Production Workflow Navigator (Strict 01 -> 05 Order) */}
           <nav
             aria-label="Music video production steps"
             className="rounded-2xl bg-[#111114] border border-zinc-800/90 p-2.5 grid grid-cols-2 sm:grid-cols-5 gap-2"
@@ -1782,7 +1788,8 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                             }`}
                           >
                             Start
-                          </button>                          <button
+                          </button>
+                          <button
                             type="button"
                             onClick={() => {
                               const nextEnd = Number(seg.endSec.toFixed(1));
@@ -1792,7 +1799,8 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                               }
                             }}
                             className={`min-h-[36px] px-2.5 rounded-lg border text-xs font-mono transition-colors ${
-                              Math.abs(clampedSectionEndSec - seg.endSec) < 0.2                                ? "bg-amber-500 text-zinc-950 border-amber-500 font-semibold"
+                              Math.abs(clampedSectionEndSec - seg.endSec) < 0.2
+                                ? "bg-amber-500 text-zinc-950 border-amber-500 font-semibold"
                                 : "bg-zinc-950 text-zinc-300 border-zinc-800 hover:border-amber-500"
                             }`}
                           >
@@ -2211,7 +2219,8 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                                 : liveStatus?.state === "done" || scene.videoPath
                                 ? "bg-emerald-950/30 border-emerald-700/50 text-emerald-200"
                                 : "bg-zinc-950 border-zinc-800 text-zinc-400"
-                            }`}                          >
+                            }`}
+                          >
                             <span className="truncate font-medium">
                               {liveStatus ? liveStatus.label : "Rendered clip ready"}
                             </span>
@@ -2241,7 +2250,8 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                               const nextIds = currentIds.includes(id) ? currentIds.filter((item) => item !== id) : [...currentIds, id].slice(0, 4);
                               updateDraft(scene.id, { castArtistIds: JSON.stringify(nextIds) });
                             }}
-                            className="w-full min-h-[44px] rounded-xl bg-zinc-950 border border-zinc-800 px-3 py-2 text-xs text-zinc-100"                          >
+                            className="w-full min-h-[44px] rounded-xl bg-zinc-950 border border-zinc-800 px-3 py-2 text-xs text-zinc-100"
+                          >
                             <option value="">Add / remove artist from this shot…</option>
                             {castDraft.map((entry) => {
                               const artist = characters.find((item) => item.id === entry.artistId);
@@ -2659,7 +2669,8 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
           className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-4"
           role="presentation"
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setConfirmSectionStoryboard(false);          }}
+            if (event.target === event.currentTarget) setConfirmSectionStoryboard(false);
+          }}
         >
           <section
             role="dialog"
@@ -2690,7 +2701,8 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                 </strong>
               </div>
               <div className="flex items-center justify-between gap-4">
-                <span className="text-zinc-400">Selected time range</span>                <strong className="font-mono tabular-nums text-zinc-100">
+                <span className="text-zinc-400">Selected time range</span>
+                <strong className="font-mono tabular-nums text-zinc-100">
                   {formatTimecode(sectionStartSec)} – {formatTimecode(clampedSectionEndSec)}
                 </strong>
               </div>
