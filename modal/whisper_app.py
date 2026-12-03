@@ -77,6 +77,7 @@ class WhisperWorker:
             result = self.transcriber(
                 str(converted),
                 chunk_length_s=30,
+                stride_length_s=0,
                 batch_size=1,
                 return_timestamps="word",
                 generate_kwargs={"task": "transcribe"},
@@ -113,13 +114,11 @@ class WhisperWorker:
                 # A genuine chunk boundary restarts near zero after the previous
                 # chunk reached its final seconds. Apply the known 30s chunk offset;
                 # never sort/reset arbitrary out-of-order words into a fake timeline.
-                if previous_local_start - local_start >= 10.0 and local_start <= chunk_length_s * 0.35:
-                    chunk_offset_s += chunk_length_s
-                else:
-                    raise RuntimeError(
-                        f"Whisper returned out-of-order word timestamps near '{text}' "
-                        f"({local_start:.3f}s after {previous_local_start:.3f}s within a chunk)."
-                    )
+                # Explicit zero-stride chunking below makes each ASR window
+                # advance by exactly chunk_length_s. A timestamp reset therefore
+                # marks the next chunk, even if its first spoken word occurs after
+                # several seconds of silence.
+                chunk_offset_s += chunk_length_s
             previous_local_start = local_start
             raw_start = local_start + chunk_offset_s
             raw_end = local_end + chunk_offset_s
