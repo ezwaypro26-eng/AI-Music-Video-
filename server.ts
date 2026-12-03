@@ -2550,12 +2550,42 @@ async function runRenderPipeline(
       updateParallelStep();
 
       try {
+        const stylePreset = getVideoStyle(project.visualStyle);
+        const sceneCastIds = (() => {
+          try {
+            const parsed = JSON.parse(String(s.castArtistIds || "[]"));
+            return Array.isArray(parsed) ? parsed.map(String) : [];
+          } catch {
+            return [];
+          }
+        })();
+        const sceneCast = (project.castMembers || [])
+          .filter((entry: any) => sceneCastIds.length === 0 || sceneCastIds.includes(entry.artistId))
+          .map((entry: any) => {
+            const artist = entry.artist;
+            return [
+              artist?.name,
+              entry.role,
+              artist?.visualPrompt,
+              entry.appearanceNotes,
+            ].filter(Boolean).join(" — ");
+          })
+          .filter(Boolean)
+          .join("; ");
         const prompt = [
-          s.imagePrompt || "Cinematic music video scene",
-          s.motionPrompt || "Dynamic, coherent camera movement",
-          getVideoStyle(project.visualStyle).modifiers,
-          "Create a complete moving video scene directly from this text prompt. Do not require or expect a reference image.",
-        ].filter(Boolean).join(". ");
+          "Generate one coherent, live-action music-video clip. Follow the described scene literally; do not replace it with unrelated generic footage.",
+          `PROJECT: ${project.title}.`,
+          `OVERALL STORY CONCEPT — preserve this story and its world: ${project.concept || "Use the lyric-specific scene description as the story direction"}.`,
+          `MUSIC VIDEO FORMAT: ${project.videoType || "narrative"}.`,
+          `THIS EXACT SCENE: ${s.imagePrompt || "Cinematic music video scene"}.`,
+          `LYRIC MEANING AND ACTION TO VISUALIZE: ${s.lyricSegment ? `"${s.lyricSegment}"` : "Instrumental passage"}.`,
+          sceneCast ? `VISIBLE ARTISTS — keep these identities and appearances consistent: ${sceneCast}.` : "",
+          `SHOT CATEGORY: ${String(s.shotType || "broll").toUpperCase()}.`,
+          `CAMERA AND SUBJECT MOVEMENT: ${s.motionPrompt || "Purposeful cinematic camera movement"}.`,
+          `VISUAL STYLE: ${stylePreset.name}. ${stylePreset.modifiers}.`,
+          "Maintain continuity with the same music-video story, characters, wardrobe, and visual world. Show the specific action and objects described in this scene. Do not invent a different plot, add unrelated people, montage random locations, or display captions, lyrics, logos, or written text.",
+          "Create visible motion throughout the clip; this is a moving video scene, not a still photograph. No reference image is supplied or required.",
+        ].filter(Boolean).join("\n");
         const ratioArg: "9:16" | "1:1" | "16:9" =
           project.aspectRatio === "9:16" ? "9:16" : project.aspectRatio === "1:1" ? "1:1" : "16:9";
         job.scenes[s.id] = {

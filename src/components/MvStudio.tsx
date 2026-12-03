@@ -899,7 +899,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
   };
 
   return (
-    <div className="space-y-8">
+    <div className="mx-auto w-full max-w-[1480px] space-y-8 px-3 py-5 sm:px-5 sm:py-8 lg:px-7">
       {/* Header & Project Switcher */}
       <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between border-b border-zinc-800/80 pb-6">
         <div className="space-y-1.5">
@@ -1160,12 +1160,20 @@ export const MvStudio: React.FC<MvStudioProps> = ({
 
 <div className="space-y-3">
 <div><span className="block text-sm font-semibold text-zinc-100">Video Style</span><p className="text-xs text-zinc-400 mt-1">Tap a picture to choose the visual aesthetic.</p></div>
-<div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+<div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
 {VIDEO_STYLES.map((style) => {
 const selected = newVisualStyle === style.id;
-return <button key={style.id} type="button" aria-pressed={selected} onClick={() => setNewVisualStyle(style.id)} className={"overflow-hidden rounded-xl border-2 text-left transition-all " + (selected ? "border-amber-400" : "border-zinc-800 hover:border-zinc-600")}>
-<div className="relative aspect-video bg-zinc-900"><img src={getVideoStylePreview(style)} alt={style.name + " visual example"} className="w-full h-full object-cover" /><span className="absolute top-2 right-2 rounded-full bg-black/70 px-2 py-1 text-[10px] text-white">{selected ? "✓ SELECTED" : "PREVIEW"}</span></div>
-<div className="p-2.5 bg-zinc-950"><div className="text-xs sm:text-sm font-semibold text-zinc-100">{style.name}</div><p className="text-[10px] sm:text-xs text-zinc-400 mt-1">{style.description}</p><p className="text-[10px] text-amber-300 mt-1">{style.bestFor}</p></div>
+return <button key={style.id} type="button" aria-pressed={selected} onClick={() => setNewVisualStyle(style.id)} className={"group flex min-h-[124px] overflow-hidden rounded-2xl border text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 " + (selected ? "border-amber-400 bg-amber-400/10 shadow-lg shadow-amber-950/20" : "border-zinc-800 bg-zinc-950/70 hover:border-zinc-600")}>
+<div className="relative w-[42%] min-w-[118px] overflow-hidden" style={{ background: `linear-gradient(135deg, ${style.colors[0]}, ${style.colors[1]})` }}>
+<img src={getVideoStylePreview(style)} alt={style.name + " style reference"} loading="lazy" onError={(e) => { e.currentTarget.style.display = "none"; }} className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-105" />
+<div className="absolute inset-0 bg-gradient-to-t from-black/45 to-transparent" />
+<span className="absolute bottom-2 left-2 rounded-md bg-black/65 px-2 py-1 text-[9px] font-semibold tracking-[0.16em] text-white">STYLE REF</span>
+</div>
+<div className="flex min-w-0 flex-1 flex-col justify-center gap-1.5 p-3.5">
+<div className="flex items-start justify-between gap-2"><span className="text-sm font-semibold leading-tight text-zinc-100">{style.name}</span>{selected && <CheckCircle2 className="h-4 w-4 shrink-0 text-amber-400" />}</div>
+<p className="text-xs leading-relaxed text-zinc-400">{style.description}</p>
+<p className="mt-auto pt-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-amber-300/90">{style.bestFor}</p>
+</div>
 </button>;
 })}
 </div>
@@ -1173,7 +1181,7 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             <div className="space-y-2">
               <label htmlFor="new-proj-concept" className="block text-sm font-medium text-zinc-200">
-                4. Visual Concept
+                4. Story Concept & Visual Direction
               </label>
               <textarea
                 id="new-proj-concept"
@@ -1182,7 +1190,7 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                 rows={4}
                 value={newConcept}
                 onChange={(e) => setNewConcept(e.target.value)}
-                placeholder="Describe lighting, setting, wardrobe mood, and story arc..."
+                placeholder="Describe the actual story: who is there, what happens, where it happens, and how it ends..."
                 className="w-full px-4 py-3 rounded-xl bg-zinc-950 border border-zinc-800 text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-amber-500"
               />
             </div>
@@ -1498,7 +1506,7 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
 
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-end">
                 <div className="sm:col-span-5 space-y-1.5">
-                  <label className="block text-xs font-medium text-zinc-400">Visual Concept</label>
+                  <label className="block text-xs font-medium text-zinc-400">Story Concept & Visual Direction</label>
                   <input
                     id="active-project-concept"
                     name="activeProjectConcept"
@@ -1531,12 +1539,20 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
 
                 <div className="sm:col-span-4"><div className="space-y-3">
 <div><span className="block text-sm font-semibold text-zinc-100">Video Style</span><p className="text-xs text-zinc-400 mt-1">Tap a picture to choose the visual aesthetic.</p></div>
-<div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+<div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
 {VIDEO_STYLES.map((style) => {
 const selected = visualStyle === style.id;
-return <button key={style.id} type="button" aria-pressed={selected} onClick={() => setVisualStyle(style.id)} className={"overflow-hidden rounded-xl border-2 text-left transition-all " + (selected ? "border-amber-400" : "border-zinc-800 hover:border-zinc-600")}>
-<div className="relative aspect-video bg-zinc-900"><img src={getVideoStylePreview(style)} alt={style.name + " visual example"} className="w-full h-full object-cover" /><span className="absolute top-2 right-2 rounded-full bg-black/70 px-2 py-1 text-[10px] text-white">{selected ? "✓ SELECTED" : "PREVIEW"}</span></div>
-<div className="p-2.5 bg-zinc-950"><div className="text-xs sm:text-sm font-semibold text-zinc-100">{style.name}</div><p className="text-[10px] sm:text-xs text-zinc-400 mt-1">{style.description}</p><p className="text-[10px] text-amber-300 mt-1">{style.bestFor}</p></div>
+return <button key={style.id} type="button" aria-pressed={selected} onClick={() => setVisualStyle(style.id)} className={"group flex min-h-[124px] overflow-hidden rounded-2xl border text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 " + (selected ? "border-amber-400 bg-amber-400/10 shadow-lg shadow-amber-950/20" : "border-zinc-800 bg-zinc-950/70 hover:border-zinc-600")}>
+<div className="relative w-[42%] min-w-[118px] overflow-hidden" style={{ background: `linear-gradient(135deg, ${style.colors[0]}, ${style.colors[1]})` }}>
+<img src={getVideoStylePreview(style)} alt={style.name + " style reference"} loading="lazy" onError={(e) => { e.currentTarget.style.display = "none"; }} className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-105" />
+<div className="absolute inset-0 bg-gradient-to-t from-black/45 to-transparent" />
+<span className="absolute bottom-2 left-2 rounded-md bg-black/65 px-2 py-1 text-[9px] font-semibold tracking-[0.16em] text-white">STYLE REF</span>
+</div>
+<div className="flex min-w-0 flex-1 flex-col justify-center gap-1.5 p-3.5">
+<div className="flex items-start justify-between gap-2"><span className="text-sm font-semibold leading-tight text-zinc-100">{style.name}</span>{selected && <CheckCircle2 className="h-4 w-4 shrink-0 text-amber-400" />}</div>
+<p className="text-xs leading-relaxed text-zinc-400">{style.description}</p>
+<p className="mt-auto pt-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-amber-300/90">{style.bestFor}</p>
+</div>
 </button>;
 })}
 </div>
@@ -2079,13 +2095,12 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                   const busy = sceneBusy[scene.id];
                   const activeShotType = String(draft.shotType ?? scene.shotType ?? "broll");
                   const isLipsync = activeShotType.toLowerCase() === "lipsync";
-                  const cacheBust = new Date(scene.updatedAt).getTime();
                   const liveStatus = renderJob?.scenes?.[scene.id];
 
                   return (
                     <article
                       key={scene.id}
-                      className={`rounded-2xl bg-[#111114] border p-5 space-y-4 flex flex-col justify-between ${
+                      className={`rounded-2xl bg-gradient-to-b from-zinc-900/90 to-[#101014] border p-4 sm:p-5 space-y-4 flex flex-col justify-between shadow-lg shadow-black/20 ${
                         liveStatus?.state === "rendering"
                           ? "border-amber-500/70"
                           : liveStatus?.state === "done"
@@ -2212,78 +2227,9 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                           </p>
                         </div>
 
-                        {/* Image Preview */}
-                        <div
-                          className={`rounded-xl bg-zinc-950 border border-zinc-800 overflow-hidden relative flex items-center justify-center ${
-                            activeProject.aspectRatio === "9:16" ? "aspect-[9/16] max-h-[360px] mx-auto" : "aspect-video w-full"
-                          }`}
-                        >
-                          {scene.imagePath ? (
-                            <img
-                              src={`${scene.imagePath}?v=${cacheBust}`}
-                              alt={`Shot ${scene.orderIndex + 1} keyframe`}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <div
-                              role="status"
-                              aria-live="polite"
-                              className="flex flex-col items-center justify-center gap-2 text-zinc-400 p-4 text-center"
-                            >
-                              {scene.status === "generating" ? (
-                                <>
-                                  <Loader2 className="w-8 h-8 text-amber-400 animate-spin" />
-                                  <span className="text-xs font-medium text-amber-200">Generating keyframe...</span>
-                                </>
-                              ) : scene.status === "error" ? (
-                                <>
-                                  <AlertCircle className="w-8 h-8 text-red-400" />
-                                  <span className="text-xs text-red-300">Generation failed — tap Retry Frame below</span>
-                                </>
-                              ) : (
-                                <>
-                                  <ImageIcon className="w-8 h-8" />
-                                  <span className="text-xs">Pending keyframe</span>
-                                </>
-                              )}
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Regenerate Frame + Upload Frame */}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                          <button
-                            type="button"
-                            disabled={Boolean(busy)}
-                            onClick={() => handleGenerateSceneFrame(scene.id)}
-                            className="min-h-[44px] px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-zinc-950 text-xs sm:text-sm font-semibold transition-colors flex items-center justify-center gap-2"
-                          >
-                            {busy === "generating" ? (
-                              <Loader2 className="w-4 h-4 animate-spin" />
-                            ) : (
-                              <RefreshCw className="w-4 h-4" />
-                            )}
-                            <span>{busy === "generating" ? "Generating..." : scene.status === "error" ? "Retry Frame" : "Regenerate Frame"}</span>
-                          </button>
-
-                          <label className="min-h-[44px] px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 text-zinc-100 text-xs sm:text-sm font-medium transition-colors flex items-center justify-center gap-2 cursor-pointer">
-                            {busy === "uploading" ? (
-                              <Loader2 className="w-4 h-4 animate-spin" />
-                            ) : (
-                              <Upload className="w-4 h-4" />
-                            )}
-                            <span>Upload Frame</span>
-                            <input
-                              id={"scene-frame-upload-" + scene.id}
-                              name={"sceneFrameUpload-" + scene.id}
-                              aria-label={"Upload keyframe for shot " + (scene.orderIndex + 1)}
-                              type="file"
-                              accept="image/*"
-                              className="hidden"
-                              onChange={(e) => handleUploadSceneFrame(scene.id, e.target.files?.[0] || null)}
-                            />
-                          </label>
+                        <div className="rounded-xl border border-sky-900/60 bg-sky-950/20 px-3.5 py-3">
+                          <div className="flex items-center gap-2 text-xs font-semibold text-sky-200"><Video className="h-4 w-4" /> LTX TEXT-TO-VIDEO</div>
+                          <p className="mt-1 text-xs leading-relaxed text-zinc-400">This scene is generated directly from the description and motion below. No keyframe upload or image-generation step is needed.</p>
                         </div>
 
                         {/* Timing + Shot Type Controls */}
@@ -2364,7 +2310,7 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
                         {/* Editable Image Prompt & Motion Prompt */}
                         <div className="space-y-1">
                           <label className="block text-xs text-zinc-400">
-                            Image Prompt (Subject, Outfit, Lighting, 35mm Look — No Camera Movement)
+                            Scene Description · what must appear in the video
                           </label>
                           <textarea
                             id={"scene-image-prompt-" + scene.id}
@@ -2379,7 +2325,7 @@ return <button key={style.id} type="button" aria-pressed={selected} onClick={() 
 
                         <div className="space-y-1">
                           <label className="block text-xs text-zinc-400">
-                            Motion Prompt (Pure Camera &amp; Subject Motion)
+                            Movement &amp; Camera Direction
                           </label>
                           <textarea
                             id={"scene-motion-prompt-" + scene.id}
