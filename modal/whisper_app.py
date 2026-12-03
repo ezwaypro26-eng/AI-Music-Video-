@@ -227,6 +227,21 @@ class WhisperWorker:
             })
             cursor_ms = boundary_ms
 
+        # Enforce the final public contract after millisecond rounding: every
+        # occurrence gets a positive-duration window, adjacent windows touch
+        # exactly, and repeated text is never deduplicated.
+        for index, word in enumerate(words):
+            if word["end"] <= word["start"]:
+                raise RuntimeError(
+                    f"Whisper produced a zero-length timestamp for occurrence {index + 1} ('{word['text']}')."
+                )
+            if index and word["start"] != words[index - 1]["end"]:
+                raise RuntimeError(
+                    f"Whisper timeline is not contiguous between occurrences {index} and {index + 1}."
+                )
+        if words[-1]["end"] != round(timeline_end_ms / 1000, 3):
+            raise RuntimeError("Whisper timeline did not reach the final audio word boundary.")
+
         # Phrase timestamps are derived from their own word occurrences. Since
         # the word timeline is contiguous, phrase windows are also sequential
         # and cannot overlap or duplicate a boundary occurrence.
