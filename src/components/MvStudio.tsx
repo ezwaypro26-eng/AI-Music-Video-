@@ -421,7 +421,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Project autosave failed.");
         const latestProject = activeProjectRef.current;
-        onProjectUpdated(latestProject?.id === data.project.id
+        onProjectUpdated(latestProject && latestProject.id === data.project.id
           ? { ...data.project, scenes: latestProject.scenes }
           : data.project);
         setAutoSaveState("saved");
@@ -755,7 +755,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to save project.");
       const latestProject = activeProjectRef.current;
-      onProjectUpdated(latestProject?.id === data.project.id
+      onProjectUpdated(latestProject && latestProject.id === data.project.id
         ? { ...data.project, scenes: latestProject.scenes }
         : data.project);
       setStatusNotice("Project details saved.");
