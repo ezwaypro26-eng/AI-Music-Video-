@@ -176,6 +176,167 @@ async function generateVideoWithModalLtx(
   throw new Error("Modal LTX took too long to finish this scene. Check the Modal app logs before retrying.");
 }
 
+
+const AGNES_VIDEO_MODEL = "agnes-video-2.5-flash";
+const AGNES_API_BASE = "https://apihub.agnes-ai.com";
+let lastAgnesVideoSubmissionAt = 0;
+let agnesSubmissionQueue: Promise<void> = Promise.resolve();
+
+async function waitForAgnesSubmissionSlot(): Promise<void> {
+  let release!: () => void;
+  const slot = new Promise<void>((resolve) => { release = resolve; });
+  const previous = agnesSubmissionQueue;
+  agnesSubmissionQueue = previous.then(() => slot);
+  await previous;
+  try {
+    const waitMs = Math.max(0, 60_000 - (Date.now() - lastAgnesVideoSubmissionAt));
+    if (waitMs > 0) await sleep(waitMs);
+    lastAgnesVideoSubmissionAt = Date.now();
+  } finally {
+    release();
+  }
+}
+
+function getAgnesVideoConfig(): { apiKey: string; model: string } | null {
+  const apiKey = process.env.AGNES_API_KEY?.trim();
+  if (!apiKey) return null;
+  return { apiKey, model: AGNES_VIDEO_MODEL };
+}
+
+async function generateVideoWithAgnes(
+  prompt: string,
+  aspectRatio: string,
+  durationSec: number,
+  referenceImages: string[],
+  targetAbsPath: string
+): Promise<void> {
+  const config = getAgnesVideoConfig();
+  if (!config) throw new Error("Agnes Video is not connected. Add AGNES_API_KEY to the AI-Music-Video Render service.");
+  if (!prompt.trim()) throw new Error("This storyboard scene has no text prompt.");
+  if (durationSec > 12) {
+    throw new Error(`Agnes Video 2.5 Flash supports up to 12 seconds per scene. Shorten or split this scene (currently ${durationSec.toFixed(1)} seconds).`);
+  }
+
+  // Agnes free-trial video access is rate-limited. Serialize submissions across
+  // all projects at no more than one per minute; polling does not count as a new generation.
+  await waitForAgnesSubmissionSlot();
+
+  const safeImages = referenceImages.filter((url) => /^https:\/\//i.test(url)).slice(0, 5);
+  const mode = safeImages.length ? "reference" : "text";
+  const seconds = String(Math.max(4, Math.min(12, Math.ceil(durationSec))));
+  const payload: Record<string, unknown> = {
+    model: config.model,
+    prompt,
+    seconds,
+    mode,
+    size: "720P",
+    aspect_ratio: aspectRatio,
+    n: 1,
+  };
+  if (safeImages.length) payload.images = safeImages;
+
+  const submittedResponse = await fetch(`${AGNES_API_BASE}/v1/videos`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${config.apiKey}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!submittedResponse.ok) {
+    const detail = await submittedResponse.text();
+    throw new Error(`Agnes Video could not accept this scene (${submittedResponse.status}): ${detail.slice(0, 700)}`);
+  }
+
+  const submitted = await submittedResponse.json() as { video_id?: string; id?: string; task_id?: string };
+  const videoId = String(submitted.video_id || "").trim();
+  if (!videoId) {
+    throw new Error("Agnes Video did not return a video_id. The task was not polled; check the Agnes API response.");
+  }
+
+  const resultUrl = new URL("/agnesapi", AGNES_API_BASE);
+  resultUrl.searchParams.set("video_id", videoId);
+  resultUrl.searchParams.set("model_name", config.model);
+  const deadline = Date.now() + 45 * 60 * 1000;
+
+  while (Date.now() < deadline) {
+    const resultResponse = await fetch(resultUrl, {
+      headers: { authorization: `Bearer ${config.apiKey}` },
+    });
+    if (!resultResponse.ok) {
+      const detail = await resultResponse.text();
+      throw new Error(`Agnes Video status check failed (${resultResponse.status}): ${detail.slice(0, 600)}`);
+    }
+    const result = await resultResponse.json() as {
+      status?: string;
+      progress?: number;
+      url?: string;
+      error?: string | { message?: string };
+      message?: string;
+    };
+    if (result.status === "failed") {
+      const detail = typeof result.error === "string" ? result.error : result.error?.message;
+      throw new Error(detail || result.message || "Agnes Video generation failed.");
+    }
+    if (result.status === "completed") {
+      if (!result.url || !/^https:\/\//i.test(result.url)) {
+        throw new Error("Agnes marked the scene complete but did not return a valid video URL.");
+      }
+      const videoResponse = await fetch(result.url);
+      if (!videoResponse.ok) {
+        throw new Error(`Could not download the completed Agnes video (${videoResponse.status}).`);
+      }
+      const videoBytes = Buffer.from(await videoResponse.arrayBuffer());
+      if (videoBytes.length < 1024) throw new Error("Agnes returned an empty or incomplete MP4.");
+      fs.mkdirSync(path.dirname(targetAbsPath), { recursive: true });
+      fs.writeFileSync(targetAbsPath, videoBytes);
+      return;
+    }
+    await sleep(2000);
+  }
+  throw new Error("Agnes Video took too long to finish this scene. Check the Agnes task status before retrying.");
+}
+
+async function getAgnesReferenceImages(
+  project: any,
+  sceneCastIds: string[]
+): Promise<Array<{ url: string; name: string; role: string; description: string; outfit: string }>> {
+  const castEntries = (project.castMembers || []).filter((entry: any) =>
+    sceneCastIds.length === 0 || sceneCastIds.includes(entry.artistId)
+  );
+  const selected = castEntries.length
+    ? castEntries
+    : project.character
+      ? [{ artistId: project.character.id, role: "Lead Vocalist", appearanceNotes: "Preserve the reference portrait styling.", artist: project.character }]
+      : [];
+
+  const references = await Promise.all(selected.slice(0, 5).map(async (entry: any) => {
+    const artist = entry.artist;
+    const storedPath = String(artist?.refImagePath || "").trim();
+    if (!storedPath) {
+      throw new Error(`The Artist Locker portrait for ${artist?.name || "a selected artist"} is missing. Save a portrait before rendering with Agnes so the character can be referenced.`);
+    }
+    let url = "";
+    if (/^https:\/\//i.test(storedPath)) {
+      url = storedPath;
+    } else {
+      const objectPath = storedPath.replace(/^\/+/, "");
+      if (!objectPath.startsWith("characters/")) {
+        throw new Error(`The Artist Locker portrait for ${artist?.name || "a selected artist"} is not stored in the supported character library.`);
+      }
+      url = await createNocturneSignedUrl(objectPath, 3600);
+    }
+    return {
+      url,
+      name: String(artist?.name || "Lead Artist"),
+      role: String(entry.role || "Lead Vocalist"),
+      description: String(artist?.visualPrompt || ""),
+      outfit: String(entry.appearanceNotes || "Match the exact outfit shown in the reference portrait."),
+    };
+  }));
+  return references.filter((item): item is NonNullable<typeof item> => Boolean(item?.url));
+}
+
 function getGeminiKey(): string | null {
   const key = process.env.GEMINI_API_KEY?.trim();
   if (!key || key === "MY_GEMINI_API_KEY") return null;
@@ -659,6 +820,7 @@ app.get("/api/capabilities", async (_req: Request, res: Response) => {
   res.json({
     modalLipsyncConfigured: Boolean(getModalLipsyncConfig()),
     modalVideoConfigured: Boolean(getModalLtxConfig()),
+    agnesVideoConfigured: Boolean(getAgnesVideoConfig()),
     modalFluxConfigured: Boolean(getModalFluxConfig()),
     modalDemucsConfigured: Boolean(getModalDemucsConfig()),
     modalWhisperConfigured: Boolean(getModalWhisperConfig()),
@@ -2534,7 +2696,7 @@ async function runRenderPipeline(
       : null;
 
     const orderedClipPaths: Array<string | null> = new Array(readyScenes.length).fill(null);
-    const CONCURRENCY = Math.min(8, readyScenes.length);
+    const CONCURRENCY = getAgnesVideoConfig() ? 1 : Math.min(8, readyScenes.length);
     let nextQueueIdx = 0;
     const activeShotNumbers = new Set<number>();
 
@@ -2582,19 +2744,25 @@ async function runRenderPipeline(
           })
           .filter(Boolean)
           .join("; ");
+        const referenceProfiles = await getAgnesReferenceImages(project, sceneCastIds);
+        const referenceInstructions = referenceProfiles.map((artist, index) =>
+          `<Picture ${index + 1}> is the exact visual identity of ${artist.name}, the ${artist.role}. Preserve this person's face, skin tone, hair, age, body type, and distinguishing features exactly. Wardrobe: ${artist.outfit} Physical description: ${artist.description}.`
+        ).join("\n");
         const prompt = [
-          "Generate one coherent, live-action music-video clip. Follow the described scene literally; do not replace it with unrelated generic footage.",
+          "Generate one coherent, live-action music-video clip. Follow the described storyboard scene literally and prioritize the named lead character and exact action over stylistic improvisation.",
           `PROJECT: ${project.title}.`,
           `OVERALL STORY CONCEPT — preserve this story and its world: ${project.concept || "Use the lyric-specific scene description as the story direction"}.`,
           `MUSIC VIDEO FORMAT: ${project.videoType || "narrative"}.`,
-          `THIS EXACT SCENE: ${s.imagePrompt || "Cinematic music video scene"}.`,
+          `THIS EXACT STORYBOARD SCENE — reproduce these subjects, setting, props, and action: ${s.imagePrompt || "Cinematic music video scene"}.`,
           `LYRIC MEANING AND ACTION TO VISUALIZE: ${s.lyricSegment ? `"${s.lyricSegment}"` : "Instrumental passage"}.`,
-          sceneCast ? `VISIBLE ARTISTS — keep these identities and appearances consistent: ${sceneCast}.` : "",
+          sceneCast ? `ONLY VISIBLE ARTISTS ALLOWED: ${sceneCast}. Do not add other people, couples, dancers, or background performers unless explicitly named in this scene.` : "Do not introduce any additional lead characters or couples; show only subjects explicitly described in this scene.",
+          referenceInstructions,
           `SHOT CATEGORY: ${String(s.shotType || "broll").toUpperCase()}.`,
           `CAMERA AND SUBJECT MOVEMENT: ${s.motionPrompt || "Purposeful cinematic camera movement"}.`,
           `VISUAL STYLE: ${stylePreset.name}. ${stylePreset.modifiers}.`,
-          "Maintain continuity with the same music-video story, characters, wardrobe, and visual world. Show the specific action and objects described in this scene. Do not invent a different plot, add unrelated people, montage random locations, or display captions, lyrics, logos, or written text.",
-          "Create visible motion throughout the clip; this is a moving video scene, not a still photograph. No reference image is supplied or required.",
+          "When reference portraits are supplied, the matching person in each portrait must appear in the video. Do not change their race, skin tone, gender presentation, face, hairstyle, or outfit. Never substitute a different person.",
+          "Show only the exact scene described. Do not invent a different plot, change the relationship or gender of characters, add unrelated people, montage random locations, or display captions, lyrics, logos, or written text.",
+          "Create visible motion throughout the clip; this is a moving video scene, not a still photograph.",
         ].filter(Boolean).join("\n");
         const ratioArg: "9:16" | "1:1" | "16:9" =
           project.aspectRatio === "9:16" ? "9:16" : project.aspectRatio === "1:1" ? "1:1" : "16:9";
@@ -2602,9 +2770,21 @@ async function runRenderPipeline(
           orderIndex: s.orderIndex,
           shotType: s.shotType,
           state: "rendering",
-          label: "Generating video directly from the storyboard text with LTX-2.5...",
+          label: getAgnesVideoConfig()
+            ? "Generating with Agnes Video 2.5 Flash using approved character references..."
+            : "Generating video directly from storyboard text with LTX-2.5...",
         };
-        await generateVideoWithModalLtx(prompt, ratioArg, rawClipAbs);
+        if (getAgnesVideoConfig()) {
+          await generateVideoWithAgnes(
+            prompt,
+            ratioArg,
+            duration,
+            referenceProfiles.map((artist) => artist.url),
+            rawClipAbs
+          );
+        } else {
+          await generateVideoWithModalLtx(prompt, ratioArg, rawClipAbs);
+        }
 
         // Trim/scale downloaded clip to exact (endSec - startSec) at 24fps (1920x1080 or 1080x1920)
         job.scenes[s.id] = {
@@ -2825,8 +3005,8 @@ app.post("/api/projects/:id/render", async (req: Request, res: Response) => {
 
     const readyScenes = project.scenes;
     if (project.audioPath) await restorePublicAssetFromSupabase(project.audioPath);
-    if (!getModalLtxConfig()) {
-      res.status(400).json({ error: "LTX text-to-video is not connected. Configure MODAL_LTX_URL and MODAL_LTX_API_TOKEN in Render." });
+    if (!getAgnesVideoConfig() && !getModalLtxConfig()) {
+      res.status(400).json({ error: "Video generation is not connected. Configure AGNES_API_KEY or the existing MODAL_LTX_URL and MODAL_LTX_API_TOKEN in Render." });
       return;
     }
 
@@ -2853,7 +3033,7 @@ app.post("/api/projects/:id/render", async (req: Request, res: Response) => {
       totalScenes: readyScenes.length,
       completedScenes: 0,
       currentSceneIndex: readyScenes[0].orderIndex,
-      currentStep: `Starting LTX-2.5 render for ${readyScenes.length} scenes...`,
+      currentStep: `Starting ${getAgnesVideoConfig() ? "Agnes Video 2.5 Flash" : "LTX-2.5"} render for ${readyScenes.length} scenes...`,
       scenes: sceneMap,
       error: null,
       startedAt: Date.now(),

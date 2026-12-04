@@ -2411,7 +2411,7 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
                   <span>Render Final Music Video</span>
                 </h2>
                 <p className="text-xs sm:text-sm text-zinc-400 mt-0.5 tabular-nums">
-                  {activeProject.scenes.length} storyboard scenes ready for LTX-2.5 text-to-video
+                  {activeProject.scenes.length} storyboard scenes ready for Agnes Video 2.5 Flash
                   <span aria-hidden="true"> · </span>
                   {activeProject.scenes.filter((s) => s.shotType === "lipsync").length} performance-framed shots
                   <span aria-hidden="true"> · </span>
@@ -2427,10 +2427,10 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
                   )}
                 </p>
                 <p className="text-xs text-zinc-500 mt-2">
-                  The original uploaded song is added to the final MP4. LTX generates scenes from text; generated mouth movements are not synchronized to the imported vocals.
+                  The original uploaded song is added to the final MP4. Agnes generates scenes from storyboard text and approved Artist Locker character references; generated mouth movements are not synchronized to the imported vocals.
                 </p>
               </div>
-              <span className="text-xs text-zinc-400 font-mono shrink-0">LTX-2.5 · direct text-to-video</span>
+              <span className="text-xs text-zinc-400 font-mono shrink-0">Agnes Video 2.5 Flash · 720p text + reference video</span>
             </div>
 
             <div className="space-y-2">
@@ -2442,8 +2442,8 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
                   [
                     {
                       id: "turbo",
-                      title: "LTX-2.5 on Modal",
-                      meta: "Text-to-video · serverless GPU",
+                      title: "Agnes Video 2.5 Flash",
+                      meta: "Text-to-video + Artist Locker references · 720p trial",
                     },
                   ] as const
                 ).map((preset) => {
