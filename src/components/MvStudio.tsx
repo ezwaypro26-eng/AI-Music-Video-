@@ -1024,6 +1024,37 @@ export const MvStudio: React.FC<MvStudioProps> = ({
     }
   };
 
+  const handleGenerateAllSceneFrames = async () => {
+    if (!activeProject) return;
+    const pendingScenes = activeProject.scenes.filter((scene) => !scene.imagePath);
+    if (pendingScenes.length === 0) {
+      setStatusNotice("Every storyboard scene already has an image.");
+      return;
+    }
+    setError(null);
+    setStatusNotice(null);
+    setProcessingStage("Preparing storyboard images...");
+    setOperationStartedAt(Date.now());
+    let updatedScenes = [...activeProject.scenes];
+    try {
+      for (let index = 0; index < pendingScenes.length; index += 1) {
+        const scene = pendingScenes[index];
+        setProcessingStage(`Generating storyboard image ${index + 1} of ${pendingScenes.length} — Shot ${scene.orderIndex + 1}...`);
+        const response = await fetch(`/api/scenes/${scene.id}/generate-image`, { method: "POST" });
+        const data = await response.json();
+        if (!response.ok) throw new Error(`Shot ${scene.orderIndex + 1}: ${data.error || "Image generation failed."}`);
+        updatedScenes = updatedScenes.map((item) => item.id === scene.id ? data.scene : item);
+        onProjectUpdated({ ...activeProject, scenes: updatedScenes });
+      }
+      setStatusNotice(`All ${updatedScenes.length} storyboard scenes now have images. You can render the image-driven video.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Storyboard image generation failed.");
+    } finally {
+      setProcessingStage(null);
+      setOperationStartedAt(null);
+    }
+  };
+
   const handleUploadSceneFrame = async (sceneId: string, file: File | null) => {
     if (!activeProject || !file) return;
     setError(null);
@@ -2314,7 +2345,7 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
           </section>
           </div>
 
-          {/* STEP 03: Storyboard scenes for direct text-to-video rendering */}
+          {/* STEP 03: Storyboard scenes and image keyframes */}
           <section id="step-keyframes" className="rounded-2xl bg-[#111114] border border-zinc-800/90 p-5 sm:p-6 space-y-5 scroll-mt-6">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-zinc-800/80 pb-4">
               <div>
@@ -2323,11 +2354,19 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
                   Storyboard Scenes ({activeProject.scenes.length} shots)
                 </h2>
                 <p className="text-xs sm:text-sm text-zinc-400">
-                  These scene prompts go straight to LTX-2.5. No generated keyframe images are required.
+                  Generate one image for each storyboard scene. The video renderer animates those exact images in storyboard order.
+                  <span className="block mt-1 text-amber-300">{activeProject.scenes.filter((scene) => Boolean(scene.imagePath)).length} of {activeProject.scenes.length} scene images ready</span>
                 </p>
               </div>
-
-
+              <button
+                type="button"
+                onClick={handleGenerateAllSceneFrames}
+                disabled={Boolean(processingStage) || renderingVideo || activeProject.scenes.every((scene) => Boolean(scene.imagePath))}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-zinc-950 text-sm font-semibold flex items-center justify-center gap-2"
+              >
+                {processingStage?.startsWith("Generating storyboard image") ? <Loader2 className="w-4 h-4 animate-spin" /> : <ImageIcon className="w-4 h-4" />}
+                Generate Missing Scene Images
+              </button>
             </div>
 
             {activeProject.scenes.length === 0 ? (
@@ -2474,9 +2513,50 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
                           </p>
                         </div>
 
-                        <div className="rounded-xl border border-sky-900/60 bg-sky-950/20 px-3.5 py-3">
-                          <div className="flex items-center gap-2 text-xs font-semibold text-sky-200"><Video className="h-4 w-4" /> LTX TEXT-TO-VIDEO</div>
-                          <p className="mt-1 text-xs leading-relaxed text-zinc-400">This scene is generated directly from the description and motion below. No keyframe upload or image-generation step is needed.</p>
+                        <div className="rounded-xl border border-amber-800/60 bg-amber-950/15 px-3.5 py-3 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 text-xs font-semibold text-amber-200"><ImageIcon className="h-4 w-4" /> STORYBOARD IMAGE</div>
+                            <span className={scene.imagePath ? "text-[11px] text-emerald-300" : "text-[11px] text-amber-300"}>
+                              {scene.imagePath ? "Image ready" : "Image required"}
+                            </span>
+                          </div>
+                          {scene.imagePath ? (
+                            <img
+                              src={scene.imagePath}
+                              alt={`Storyboard keyframe for shot ${scene.orderIndex + 1}`}
+                              className="w-full max-h-64 rounded-lg object-contain bg-zinc-950"
+                            />
+                          ) : (
+                            <div className="min-h-28 rounded-lg border border-dashed border-zinc-700 bg-zinc-950/70 flex items-center justify-center text-xs text-zinc-500">
+                              Generate or upload this scene's visual before rendering
+                            </div>
+                          )}
+                          <div className="flex flex-col sm:flex-row gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleGenerateSceneFrame(scene.id)}
+                              disabled={Boolean(busy) || renderingVideo || Boolean(processingStage)}
+                              className="min-h-[42px] flex-1 px-3 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-zinc-950 text-xs font-semibold flex items-center justify-center gap-2"
+                            >
+                              {busy === "generating" ? <Loader2 className="w-4 h-4 animate-spin" /> : <ImageIcon className="w-4 h-4" />}
+                              {scene.imagePath ? "Regenerate Image" : "Generate Scene Image"}
+                            </button>
+                            <label className="min-h-[42px] px-3 py-2 rounded-lg border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 text-xs font-medium flex items-center justify-center cursor-pointer">
+                              Upload Image
+                              <input
+                                type="file"
+                                accept="image/png,image/jpeg,image/webp"
+                                className="sr-only"
+                                disabled={Boolean(busy) || renderingVideo || Boolean(processingStage)}
+                                onChange={(event) => {
+                                  const file = event.target.files?.[0] || null;
+                                  void handleUploadSceneFrame(scene.id, file);
+                                  event.currentTarget.value = "";
+                                }}
+                              />
+                            </label>
+                          </div>
+                          <p className="text-[11px] leading-relaxed text-zinc-400">This exact image is sent as the first visual reference and animated into this shot. The storyboard controls the scene order and timing.</p>
                         </div>
 
                         {/* Timing + Shot Type Controls */}
