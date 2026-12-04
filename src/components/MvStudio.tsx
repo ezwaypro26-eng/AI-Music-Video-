@@ -790,6 +790,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
     }
 
     if (!(await handleSaveProjectMeta())) return;
+    if (!(await flushPendingSceneDrafts())) return;
     setError(null);
     setStatusNotice(null);
     setGeneratingStoryboard(true);
@@ -932,6 +933,35 @@ export const MvStudio: React.FC<MvStudioProps> = ({
     }
   };
 
+  const flushPendingSceneDrafts = async (): Promise<boolean> => {
+    if (!activeProject) return false;
+    let nextScenes = [...activeProject.scenes];
+    try {
+      for (const scene of activeProject.scenes) {
+        const draft = sceneDrafts[scene.id];
+        if (!draft) continue;
+        const changed = ["startSec", "endSec", "lyricSegment", "shotType", "imagePrompt", "motionPrompt", "castArtistIds"]
+          .some((key) => draft[key as keyof Scene] !== scene[key as keyof Scene]);
+        if (!changed) continue;
+        const payload: Record<string, unknown> = { ...draft };
+        if (typeof payload.castArtistIds === "string") {
+          try { payload.castArtistIds = JSON.parse(payload.castArtistIds); } catch { payload.castArtistIds = []; }
+        }
+        const response = await fetch(`/api/scenes/${scene.id}`, {
+          method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Could not save a scene before continuing.");
+        nextScenes = nextScenes.map((item) => item.id === scene.id ? data.scene : item);
+      }
+      onProjectUpdated({ ...activeProject, scenes: nextScenes });
+      return true;
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : "Could not save scene changes before continuing.");
+      return false;
+    }
+  };
+
   const handleDeleteScene = async (sceneId: string) => {
     if (!activeProject) return;
     setSceneBusy((prev) => ({ ...prev, [sceneId]: "deleting" }));
@@ -1021,6 +1051,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
   const handleRenderVideo = async () => {
     if (!activeProject) return;
     if (!(await handleSaveProjectMeta())) return;
+    if (!(await flushPendingSceneDrafts())) return;
     setError(null);
     setStatusNotice(null);
     setRenderingVideo(true);
