@@ -3215,6 +3215,15 @@ async function startServer() {
   if (databaseContext[0]?.schema !== "nocturne") {
     throw new Error(`Nocturne database connection resolved to schema ${databaseContext[0]?.schema || "unknown"}, not nocturne. Refusing to start.`);
   }
+
+  // Keep the additive Project settings column in sync before serving API requests.
+  // Render currently starts server.ts directly, so package.json's db:push start
+  // script can be bypassed. This idempotent migration touches only Nocturne's
+  // own schema and never alters the existing EZCopyRight tables.
+  await prisma.$executeRawUnsafe(
+    `ALTER TABLE "nocturne"."Project" ADD COLUMN IF NOT EXISTS "workflowSettings" TEXT NOT NULL DEFAULT '{}'`
+  );
+  console.log("Nocturne database schema is up to date.");
   console.log("Nocturne connected to its isolated Supabase PostgreSQL schema.");
 
   const httpServer = http.createServer(app);
