@@ -268,6 +268,8 @@ export const MvStudio: React.FC<MvStudioProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [confirmDeleteProj, setConfirmDeleteProj] = useState(false);
+  const [confirmResetAll, setConfirmResetAll] = useState(false);
+  const [resettingProjects, setResettingProjects] = useState(false);
   const [confirmSectionStoryboard, setConfirmSectionStoryboard] = useState(false);
 
   const analyzeAudioInputRef = useRef<HTMLInputElement | null>(null);
@@ -311,7 +313,8 @@ export const MvStudio: React.FC<MvStudioProps> = ({
     setError(null);
     try {
       setNewTitle((current) => current.trim() || track.name);
-      setNewRawLyrics(track.lyrics || "");
+      // Ignore EZway lyrics and timestamps; Whisper generates the single timing pass from imported audio.
+      setNewRawLyrics("");
       if (track.hasAudio) {
         const audioRes = await fetch(`/api/ezway/tracks/${encodeURIComponent(track.id)}/audio`);
         if (!audioRes.ok) {
@@ -323,10 +326,10 @@ export const MvStudio: React.FC<MvStudioProps> = ({
         const safeName = track.name.replace(/[^a-z0-9-_]+/gi, "_").replace(/^_+|_+$/g, "") || "ezway-track";
         const extension = audioBlob.type.includes("wav") ? ".wav" : audioBlob.type.includes("mp4") ? ".m4a" : ".mp3";
         setNewAudioFile(new File([audioBlob], `${safeName}${extension}`, { type: audioBlob.type || "audio/mpeg" }));
-        setStatusNotice(`Imported "${track.name}" from EZway. The original EZway file remains untouched; create the project to run Whisper + Demucs.`);
+        setStatusNotice(`Imported audio "${track.name}" from EZway only. MV Studio will create fresh timestamps from this audio with Whisper; EZway lyrics and timestamps are not imported.`);
       } else {
         setNewAudioFile(null);
-        setStatusNotice(`Imported lyrics for "${track.name}" from EZway. No audio file is stored for this track.`);
+        setStatusNotice(`This EZway track has no audio file. MV Studio imports audio only; choose a track with stored audio.`);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not import the selected EZway track.");
@@ -1115,6 +1118,28 @@ export const MvStudio: React.FC<MvStudioProps> = ({
     }
   };
 
+  const handleResetAllProjects = async () => {
+    setResettingProjects(true);
+    setError(null);
+    setStatusNotice(null);
+    try {
+      const res = await fetch("/api/projects/reset", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to reset MV Studio projects.");
+      for (const id of (data.deletedProjectIds || []) as string[]) onProjectDeleted(id);
+      setConfirmResetAll(false);
+      setConfirmDeleteProj(false);
+      setStatusNotice(`Fresh start ready. Deleted ${data.deletedCount || 0} projects. Artist Locker and its images were preserved.`);
+      if (data.storageCleanupWarning) {
+        setError("Projects were cleared, but some cloud media files could not be removed. " + data.storageCleanupWarning);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to reset MV Studio projects.");
+    } finally {
+      setResettingProjects(false);
+    }
+  };
+
   const handleDeleteProject = async () => {
     if (!activeProject) return;
     try {
@@ -1156,6 +1181,35 @@ export const MvStudio: React.FC<MvStudioProps> = ({
             </select>
           )}
 
+          {confirmResetAll ? (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-red-800/70 bg-red-950/30 p-2">
+              <span className="max-w-sm text-xs text-red-200">Delete every MV Studio project, storyboard, scene, and generated media? Artist Locker portraits will be kept.</span>
+              <button
+                type="button"
+                onClick={() => void handleResetAllProjects()}
+                disabled={resettingProjects}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-60 text-white text-sm font-semibold"
+              >
+                {resettingProjects ? "Resetting…" : "Confirm Fresh Start"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmResetAll(false)}
+                disabled={resettingProjects}
+                className="min-h-[44px] px-4 py-2 rounded-xl border border-zinc-700 bg-zinc-900 text-zinc-200 text-sm font-medium"
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmResetAll(true)}
+              className="min-h-[44px] px-4 py-2.5 rounded-xl border border-red-900/70 bg-red-950/20 hover:bg-red-950/50 text-red-200 text-sm font-semibold whitespace-nowrap"
+            >
+              Reset Studio
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onToggleNewProject(!newProjectOpen)}
@@ -1226,7 +1280,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
           <section className="rounded-xl bg-zinc-950/80 border border-amber-700/40 p-4 space-y-3">
             <div>
               <h3 className="text-sm font-semibold text-amber-200">Import from EZway Library</h3>
-              <p className="text-xs text-zinc-400 mt-1">Choose one of your saved tracks. Lyrics and audio are read from your private EZway library; the original track is not moved or changed.</p>
+              <p className="text-xs text-zinc-400 mt-1">Choose one of your saved tracks. Only audio is imported from EZway. EZway lyrics and timestamps are ignored; MV Studio generates fresh timestamps from the audio.</p>
             </div>
             {ezwayTracksLoading ? (
               <p className="text-sm text-zinc-400">Loading your EZway tracks…</p>
