@@ -180,6 +180,22 @@ async function generateVideoWithModalLtx(
 const AGNES_VIDEO_MODEL = "agnes-video-2.5-flash";
 const AGNES_API_BASE = "https://apihub.agnes-ai.com";
 let lastAgnesVideoSubmissionAt = 0;
+let agnesSubmissionQueue: Promise<void> = Promise.resolve();
+
+async function waitForAgnesSubmissionSlot(): Promise<void> {
+  let release!: () => void;
+  const slot = new Promise<void>((resolve) => { release = resolve; });
+  const previous = agnesSubmissionQueue;
+  agnesSubmissionQueue = previous.then(() => slot);
+  await previous;
+  try {
+    const waitMs = Math.max(0, 60_000 - (Date.now() - lastAgnesVideoSubmissionAt));
+    if (waitMs > 0) await sleep(waitMs);
+    lastAgnesVideoSubmissionAt = Date.now();
+  } finally {
+    release();
+  }
+}
 
 function getAgnesVideoConfig(): { apiKey: string; model: string } | null {
   const apiKey = process.env.AGNES_API_KEY?.trim();
@@ -201,10 +217,9 @@ async function generateVideoWithAgnes(
     throw new Error(`Agnes Video 2.5 Flash supports up to 12 seconds per scene. Shorten or split this scene (currently ${durationSec.toFixed(1)} seconds).`);
   }
 
-  // Agnes free-trial video access is rate-limited. Serialize submissions at no
-  // more than one per minute; polling does not count as a new generation.
-  const waitMs = Math.max(0, 60_000 - (Date.now() - lastAgnesVideoSubmissionAt));
-  if (waitMs > 0) await sleep(waitMs);
+  // Agnes free-trial video access is rate-limited. Serialize submissions across
+  // all projects at no more than one per minute; polling does not count as a new generation.
+  await waitForAgnesSubmissionSlot();
 
   const safeImages = referenceImages.filter((url) => /^https:\/\//i.test(url)).slice(0, 5);
   const mode = safeImages.length ? "reference" : "text";
@@ -220,7 +235,6 @@ async function generateVideoWithAgnes(
   };
   if (safeImages.length) payload.images = safeImages;
 
-  lastAgnesVideoSubmissionAt = Date.now();
   const submittedResponse = await fetch(`${AGNES_API_BASE}/v1/videos`, {
     method: "POST",
     headers: {
@@ -299,13 +313,17 @@ async function getAgnesReferenceImages(
   const references = await Promise.all(selected.slice(0, 5).map(async (entry: any) => {
     const artist = entry.artist;
     const storedPath = String(artist?.refImagePath || "").trim();
-    if (!storedPath) return null;
+    if (!storedPath) {
+      throw new Error(`The Artist Locker portrait for ${artist?.name || "a selected artist"} is missing. Save a portrait before rendering with Agnes so the character can be referenced.`);
+    }
     let url = "";
     if (/^https:\/\//i.test(storedPath)) {
       url = storedPath;
     } else {
       const objectPath = storedPath.replace(/^\/+/, "");
-      if (!objectPath.startsWith("characters/")) return null;
+      if (!objectPath.startsWith("characters/")) {
+        throw new Error(`The Artist Locker portrait for ${artist?.name || "a selected artist"} is not stored in the supported character library.`);
+      }
       url = await createNocturneSignedUrl(objectPath, 3600);
     }
     return {
