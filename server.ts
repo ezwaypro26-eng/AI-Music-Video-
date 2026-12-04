@@ -10,7 +10,6 @@ import { promisify } from "node:util";
 import multer from "multer";
 import { PrismaClient } from "@prisma/client";
 import { GoogleGenAI } from "@google/genai";
-import OpenAI from "openai";
 import { getVideoStyle, normalizeVideoStyle } from "./src/lib/videoStyles";
 
 const execFileAsync = promisify(execFile);
@@ -2260,7 +2259,7 @@ Return the exact JSON schema requested. Do not add keys, markdown, commentary, o
 
         const completion = await gemini.models.generateContent({
           model: "gemini-2.5-flash",
-          contents: systemPrompt + "\n\nUSER INPUT JSON:\n" + JSON.stringify(userPayload),
+          contents: systemPrompt + "\n\nOUTPUT JSON SCHEMA:\n" + JSON.stringify(storyboardSchema.schema) + "\n\nUSER INPUT JSON:\n" + JSON.stringify(userPayload),
           config: {
             responseMimeType: "application/json",
             temperature: 0.7,
