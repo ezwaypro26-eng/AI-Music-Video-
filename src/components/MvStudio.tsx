@@ -801,7 +801,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
     setProcessingStage(
       scopeMode === "section"
         ? `OpenAI GPT-4o AI Director (${activeTypeLabel}) is directing ${formatTimecode(sectionStartSec)}–${formatTimecode(clampedSectionEndSec)} in consecutive 4.0–5.5s shots...`
-        : `Gemini AI Director (${activeTypeLabel}) is breaking your full song into consecutive 4.0–5.5s shots...`
+        : `OpenAI GPT-4o AI Director (${activeTypeLabel}) is breaking your full song into consecutive 4.0–5.5s shots...`
     );
 
     try {
@@ -829,7 +829,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
       setStatusNotice(
         scopeMode === "section"
           ? `GPT-4o (${activeTypeLabel}) created ${data.project.scenes.length} shots for ${formatTimecode(sectionStartSec)} – ${formatTimecode(clampedSectionEndSec)}.`
-          : `Gemini 2.5 Flash (${activeTypeLabel}) created ${data.project.scenes.length} continuous shots across the full track.`
+          : `GPT-4o (${activeTypeLabel}) created ${data.project.scenes.length} continuous shots across the full track.`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to generate storyboard.");
@@ -2340,7 +2340,7 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
 
             {activeProject.scenes.length === 0 ? (
               <div className="rounded-2xl bg-[#111114] border border-zinc-800/80 p-10 text-center text-sm text-zinc-400">
-                No scenes yet. Tap <span className="text-amber-400 font-medium">Generate Storyboard</span> above to have Gemini direct your entire song into continuous 4.0–5.5s shots.
+                No scenes yet. Tap <span className="text-amber-400 font-medium">Generate Storyboard</span> above to have OpenAI direct your entire song into continuous 4.0–5.5s shots.
               </div>
             ) : (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
