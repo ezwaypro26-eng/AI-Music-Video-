@@ -368,8 +368,11 @@ async function getStoryboardImageReference(
   shotNumber: number
 ): Promise<{ url: string }> {
   const objectPath = getPublicAssetObjectPath(String(imagePath || ""));
-  if (!objectPath || !objectPath.startsWith("scenes/")) {
-    throw new Error(`Storyboard image for Shot ${shotNumber} is missing or is not stored in the scene library. Generate or upload the scene image before rendering.`);
+  // Uploaded images use scenes/, while AI-generated storyboard images from
+  // the existing keyframe pipeline are stored under projects/. Both are durable
+  // Nocturne media objects and must be accepted as storyboard references.
+  if (!objectPath || !(objectPath.startsWith("scenes/") || objectPath.startsWith("projects/"))) {
+    throw new Error(`Storyboard image for Shot ${shotNumber} is missing or is not stored in the scene or project media library. Generate or upload the scene image before rendering.`);
   }
   await restorePublicAssetFromSupabase(`/${objectPath}`);
   const absolutePath = path.resolve(PUBLIC_DIR, objectPath);
