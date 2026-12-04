@@ -1719,14 +1719,14 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
                     ))}
                   </select>
                   {castDraft.length > 0 && (
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       {castDraft.map((entry, index) => {
                         const artist = characters.find((item) => item.id === entry.artistId);
                         if (!artist) return null;
                         const standardRole = CAST_ROLES.includes(entry.role);
                         return (
                           <div key={entry.artistId} className="min-w-0 rounded-xl border border-zinc-800 bg-zinc-950/70 p-2.5 space-y-2">
-                            <div className="aspect-[3/4] rounded-lg overflow-hidden bg-zinc-900">
+                            <div className="aspect-square rounded-lg overflow-hidden bg-zinc-900">
                               <img src={artist.refImagePath} alt={artist.name} className="w-full h-full object-cover" />
                             </div>
                             <p className="text-xs font-semibold text-zinc-100 truncate">{artist.name}</p>
