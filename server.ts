@@ -2347,13 +2347,21 @@ Return the exact JSON schema requested. Do not add keys, markdown, commentary, o
       const endSec = Number((plannedWindow?.endSec ?? (startSec + fallbackDuration)).toFixed(2));
       cursor = endSec;
 
-      const assignedCastIds = Array.isArray(item.castArtistIds)
+      const lyricForShot = String(plannedWindow?.lyricSegment || item.lyricSegment || "").trim();
+      const isInstrumental = !lyricForShot || /^(instrumental performance|instrumental)$/i.test(lyricForShot);
+      const forcedVocalLipSync = nextVideoType !== "visualizer" && !isInstrumental &&
+        castProfiles.length > 0 && i % 3 === 1;
+      const modelAssignedCastIds = Array.isArray(item.castArtistIds)
         ? item.castArtistIds.filter((artistId) => castProfiles.some((cast: any) => cast.artistId === artistId)).slice(0, 4)
-        : (castProfiles[0] ? [castProfiles[0].artistId] : []);
+        : [];
+      const assignedCastIds = modelAssignedCastIds.length > 0
+        ? modelAssignedCastIds
+        : ((item.shotType === "lipsync" || forcedVocalLipSync) && castProfiles[0]
+          ? [castProfiles[0].artistId]
+          : []);
       const hasAssignedArtist = assignedCastIds.length > 0;
-      const isInstrumental = !String(plannedWindow?.lyricSegment || item.lyricSegment || "").trim() ||
-        /^(instrumental performance|instrumental)$/i.test(String(plannedWindow?.lyricSegment || item.lyricSegment || "").trim());
-      const requestedLipSync = item.shotType === "lipsync" && hasAssignedArtist && !isInstrumental;
+      const requestedLipSync = (item.shotType === "lipsync" || forcedVocalLipSync) &&
+        hasAssignedArtist && !isInstrumental;
       const rawFraming = String(item.framing || "");
       const lipSyncFramings = ["Close-Up", "Medium Close-Up"];
       const brollFramings = ["Wide", "Low Angle", "Tracking", "Close-Up"];
