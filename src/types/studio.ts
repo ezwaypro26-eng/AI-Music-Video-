@@ -56,6 +56,7 @@ export interface Project {
   visualStyle?: string;
   rawLyrics: string;
   lyricsJson: string;
+  workflowSettings?: string;
   audioPath: string | null;
   vocalStemPath: string | null;
   characterId: string | null;

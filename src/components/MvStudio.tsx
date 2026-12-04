@@ -198,6 +198,8 @@ export const MvStudio: React.FC<MvStudioProps> = ({
     });
   }, [projects]);
   const activeProject = projects.find((p) => p.id === activeProjectId) || uniqueProjects[0] || null;
+  const activeProjectRef = useRef<Project | null>(activeProject);
+  activeProjectRef.current = activeProject;
 
   // New project form state
   const [newTitle, setNewTitle] = useState("");
@@ -227,19 +229,11 @@ export const MvStudio: React.FC<MvStudioProps> = ({
   const [aspectRatio, setAspectRatio] = useState<string>("16:9");
   const [videoType, setVideoType] = useState<MusicVideoType>("narrative");
   const [visualStyle, setVisualStyle] = useState<string>(DEFAULT_VIDEO_STYLE);
-  const [characterId, setCharacterId] = useState<string>("");
   const [castDraft, setCastDraft] = useState<CastDraftEntry[]>([]);
   const [castPickerId, setCastPickerId] = useState("");
 
-  // Keep the saved project cast as the source of truth if a transient UI refresh
-  // clears the local draft while a project update is in flight.
-  const effectiveCastDraft = castDraft.length
-    ? castDraft
-    : (activeProject?.castMembers || []).map((entry) => ({
-        artistId: entry.artistId,
-        role: entry.role || "Lead Vocalist",
-        appearanceNotes: entry.appearanceNotes || "",
-      }));
+  // Cast changes are held in this draft and persisted automatically.
+  const effectiveCastDraft = castDraft;
   const [rawLyrics, setRawLyrics] = useState("");
   const [secPerScene, setSecPerScene] = useState(4);
 
@@ -260,6 +254,9 @@ export const MvStudio: React.FC<MvStudioProps> = ({
   const [renderingVideo, setRenderingVideo] = useState(false);
   const [renderQualityMode, setRenderQualityMode] = useState<RenderQualityMode>("turbo");
   const [renderJob, setRenderJob] = useState<RenderJob | null>(null);
+  const [autoSaveState, setAutoSaveState] = useState<"saved" | "saving" | "error">("saved");
+  const [hydratedProjectId, setHydratedProjectId] = useState<string | null>(null);
+  const autoSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const [analyzingAudio, setAnalyzingAudio] = useState(false);
   const [sceneBusy, setSceneBusy] = useState<Record<string, string>>({});
   const [operationStartedAt, setOperationStartedAt] = useState<number | null>(null);
@@ -342,13 +339,16 @@ export const MvStudio: React.FC<MvStudioProps> = ({
   }, [preselectedCharacterId]);
 
   useEffect(() => {
-    if (!activeProject) return;
+    if (!activeProject) {
+      setHydratedProjectId(null);
+      return;
+    }
+    setHydratedProjectId(null);
     setTitle(activeProject.title);
     setConcept(activeProject.concept || "");
     setAspectRatio(activeProject.aspectRatio || "16:9");
     setVideoType(normalizeMusicVideoType(activeProject.videoType));
     setVisualStyle(normalizeVideoStyle(activeProject.visualStyle));
-    setCharacterId(activeProject.characterId || "");
     const savedCast = (activeProject.castMembers || []).map((entry) => ({
       artistId: entry.artistId, role: entry.role || "Lead Vocalist", appearanceNotes: entry.appearanceNotes || "",
     }));
@@ -367,27 +367,123 @@ export const MvStudio: React.FC<MvStudioProps> = ({
         shotType: s.shotType,
         imagePrompt: s.imagePrompt,
         motionPrompt: s.motionPrompt,
+        castArtistIds: s.castArtistIds,
       };
     }
     setSceneDrafts(drafts);
-  }, [activeProject]);
+    let savedSettings: any = {};
+    try { savedSettings = JSON.parse(activeProject.workflowSettings || "{}"); } catch { savedSettings = {}; }
+    setScopeMode(savedSettings.scopeMode === "section" ? "section" : "full");
+    setSectionStartSec(Number.isFinite(Number(savedSettings.sectionStartSec)) ? Number(savedSettings.sectionStartSec) : 0);
+    setSectionEndSec(Number.isFinite(Number(savedSettings.sectionEndSec)) ? Number(savedSettings.sectionEndSec) : 30);
+    setSecPerScene(Math.max(2, Math.min(12, Number(savedSettings.secPerScene) || 4)));
+    setRenderQualityMode(savedSettings.renderQualityMode === "budget" || savedSettings.renderQualityMode === "master" ? savedSettings.renderQualityMode : "turbo");
+    setAutoSaveState("saved");
+    setHydratedProjectId(activeProject.id);
+  }, [activeProject?.id]);
 
-  // Reset audio metadata / section defaults when switching to a different project
+  // Persist project-level settings after a short debounce. The server stores
+  // these values on the project record, so they follow the project across sessions.
+  useEffect(() => {
+    if (!activeProject || hydratedProjectId !== activeProject.id) return;
+    const settings = { scopeMode, sectionStartSec, sectionEndSec, secPerScene, renderQualityMode };
+    const castMembers = castDraft.map((entry, index) => ({ ...entry, sortOrder: index + 1 }));
+    const savedCast = (activeProject.castMembers || []).map((entry) => ({
+      artistId: entry.artistId, role: entry.role || "Lead Vocalist",
+      appearanceNotes: entry.appearanceNotes || "", sortOrder: entry.sortOrder,
+    }));
+    const isUnchanged =
+      title === activeProject.title &&
+      concept === (activeProject.concept || "") &&
+      aspectRatio === (activeProject.aspectRatio || "16:9") &&
+      videoType === normalizeMusicVideoType(activeProject.videoType) &&
+      visualStyle === normalizeVideoStyle(activeProject.visualStyle) &&
+      rawLyrics === (activeProject.rawLyrics || "") &&
+      JSON.stringify(castMembers) === JSON.stringify(savedCast) &&
+      JSON.stringify(settings) === (activeProject.workflowSettings || "{}");
+    if (isUnchanged) return;
+
+    const timer = window.setTimeout(() => {
+      setAutoSaveState("saving");
+      autoSaveQueueRef.current = autoSaveQueueRef.current.then(async () => {
+        const response = await fetch(`/api/projects/${activeProject.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title, concept, aspectRatio, videoType, visualStyle, rawLyrics,
+            characterId: castMembers[0]?.artistId || null,
+            castMembers,
+            workflowSettings: JSON.stringify(settings),
+          }),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Project autosave failed.");
+        const latestProject = activeProjectRef.current;
+        onProjectUpdated(latestProject && latestProject.id === data.project.id
+          ? { ...data.project, scenes: latestProject.scenes }
+          : data.project);
+        setAutoSaveState("saved");
+      }).catch((saveError) => {
+        setAutoSaveState("error");
+        setError(saveError instanceof Error ? saveError.message : "Project autosave failed.");
+      });
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [activeProject?.id, hydratedProjectId, title, concept, aspectRatio, videoType, visualStyle, rawLyrics, castDraft, scopeMode, sectionStartSec, sectionEndSec, secPerScene, renderQualityMode, onProjectUpdated]);
+
+  // Save scene timing, cast, and prompt edits automatically, independently per shot.
+  useEffect(() => {
+    if (!activeProject || hydratedProjectId !== activeProject.id) return;
+    const timer = window.setTimeout(async () => {
+      const changed = activeProject.scenes.filter((scene) => {
+        const draft = sceneDrafts[scene.id];
+        if (!draft) return false;
+        return ["startSec", "endSec", "lyricSegment", "shotType", "imagePrompt", "motionPrompt", "castArtistIds"]
+          .some((key) => draft[key as keyof Scene] !== scene[key as keyof Scene]);
+      });
+      if (!changed.length) return;
+      const saved: Record<string, Scene> = {};
+      setSceneBusy((prev) => ({ ...prev, ...Object.fromEntries(changed.map((scene) => [scene.id, "saving"])) }));
+      try {
+        await Promise.all(changed.map(async (scene) => {
+          const draft = sceneDrafts[scene.id] || {};
+          const payload: Record<string, unknown> = { ...draft };
+          if (typeof payload.castArtistIds === "string") {
+            try { payload.castArtistIds = JSON.parse(payload.castArtistIds); } catch { payload.castArtistIds = []; }
+          }
+          const response = await fetch(`/api/scenes/${scene.id}`, {
+            method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+          });
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || "Scene autosave failed.");
+          saved[scene.id] = data.scene;
+        }));
+        const latestProject = activeProjectRef.current?.id === activeProject.id
+          ? activeProjectRef.current
+          : activeProject;
+        onProjectUpdated({
+          ...latestProject,
+          scenes: latestProject.scenes.map((scene) => saved[scene.id] || scene),
+        });
+      } catch (saveError) {
+        setError(saveError instanceof Error ? saveError.message : "Scene autosave failed.");
+      } finally {
+        setSceneBusy((prev) => {
+          const next = { ...prev };
+          changed.forEach((scene) => { if (next[scene.id] === "saving") delete next[scene.id]; });
+          return next;
+        });
+      }
+    }, 750);
+    return () => window.clearTimeout(timer);
+  }, [activeProject?.id, activeProject?.scenes, hydratedProjectId, sceneDrafts, onProjectUpdated]);
+
+  // Reset only transient playback metadata when switching projects.
+  // Coverage and render settings are restored from the saved workflowSettings above.
   useEffect(() => {
     setSongDurationSec(null);
     setPlayheadSec(0);
     if (!activeProject) {
-      setScopeMode("full");
-      setSectionStartSec(0);
-      setSectionEndSec(30);
-      return;
-    }
-    const scenes = activeProject.scenes || [];
-    if (scenes.length > 0 && Number(scenes[0].startSec) >= 2) {
-      setScopeMode("section");
-      setSectionStartSec(Number(scenes[0].startSec));
-      setSectionEndSec(Number(scenes[scenes.length - 1].endSec));
-    } else {
       setScopeMode("full");
       setSectionStartSec(0);
       setSectionEndSec(30);
@@ -531,6 +627,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
           videoType: newVideoType,
           visualStyle: newVisualStyle,
           rawLyrics: newRawLyrics,
+          workflowSettings: JSON.stringify({ scopeMode: "full", sectionStartSec: 0, sectionEndSec: 30, secPerScene: 4, renderQualityMode: "turbo" }),
           characterId: newCharacterId || null,
           castMembers: newCharacterId ? [{ artistId: newCharacterId, role: "Lead Vocalist", appearanceNotes: "" }] : [],
         }),
@@ -631,8 +728,8 @@ export const MvStudio: React.FC<MvStudioProps> = ({
     }
   };
 
-  const handleSaveProjectMeta = async () => {
-    if (!activeProject) return;
+  const handleSaveProjectMeta = async (): Promise<boolean> => {
+    if (!activeProject) return false;
     setError(null);
     setStatusNotice(null);
     setSavingMeta(true);
@@ -648,16 +745,22 @@ export const MvStudio: React.FC<MvStudioProps> = ({
           videoType,
           visualStyle,
           rawLyrics,
-          characterId: effectiveCastDraft[0]?.artistId || characterId || activeProject.characterId || null,
+          characterId: effectiveCastDraft[0]?.artistId || null,
           castMembers: effectiveCastDraft.map((entry, index) => ({ ...entry, sortOrder: index + 1 })),
+          workflowSettings: JSON.stringify({ scopeMode, sectionStartSec, sectionEndSec, secPerScene, renderQualityMode }),
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to save project.");
-      onProjectUpdated(data.project);
+      const latestProject = activeProjectRef.current;
+      onProjectUpdated(latestProject && latestProject.id === data.project.id
+        ? { ...data.project, scenes: latestProject.scenes }
+        : data.project);
       setStatusNotice("Project details saved.");
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save project.");
+      return false;
     } finally {
       setSavingMeta(false);
       setOperationStartedAt(null);
@@ -684,6 +787,8 @@ export const MvStudio: React.FC<MvStudioProps> = ({
       return;
     }
 
+    if (!(await handleSaveProjectMeta())) return;
+    if (!(await flushPendingSceneDrafts())) return;
     setError(null);
     setStatusNotice(null);
     setGeneratingStoryboard(true);
@@ -706,9 +811,10 @@ export const MvStudio: React.FC<MvStudioProps> = ({
           aspectRatio,
           videoType,
           rawLyrics,
-          characterId: castDraft[0]?.artistId || characterId || null,
+          characterId: castDraft[0]?.artistId || null,
           castMembers: castDraft.map((entry, index) => ({ ...entry, sortOrder: index + 1 })),
           visualStyle,
+          workflowSettings: JSON.stringify({ scopeMode, sectionStartSec, sectionEndSec, secPerScene, renderQualityMode }),
           scopeMode,
           sectionStartSec,
           sectionEndSec: clampedSectionEndSec,
@@ -734,6 +840,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
 
   const handleSplitLyrics = async (options: { useAiDirector?: boolean; useWhisperTimestamps?: boolean }) => {
     if (!activeProject) return;
+    if (!(await handleSaveProjectMeta())) return;
     setError(null);
     setStatusNotice(null);
     setSplitting(true);
@@ -789,9 +896,10 @@ export const MvStudio: React.FC<MvStudioProps> = ({
   };
 
   const updateDraft = (sceneId: string, patch: Partial<Scene>) => {
+    const savedScene = activeProject?.scenes.find((scene) => scene.id === sceneId);
     setSceneDrafts((prev) => ({
       ...prev,
-      [sceneId]: { ...prev[sceneId], ...patch },
+      [sceneId]: { ...(savedScene || {}), ...prev[sceneId], ...patch },
     }));
   };
 
@@ -802,10 +910,14 @@ export const MvStudio: React.FC<MvStudioProps> = ({
     setSceneBusy((prev) => ({ ...prev, [sceneId]: "saving" }));
     setError(null);
     try {
+      const payload: Record<string, unknown> = { ...draft };
+      if (typeof payload.castArtistIds === "string") {
+        try { payload.castArtistIds = JSON.parse(payload.castArtistIds); } catch { payload.castArtistIds = []; }
+      }
       const res = await fetch(`/api/scenes/${sceneId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(draft),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to save scene.");
@@ -821,6 +933,38 @@ export const MvStudio: React.FC<MvStudioProps> = ({
         delete copy[sceneId];
         return copy;
       });
+    }
+  };
+
+  const flushPendingSceneDrafts = async (): Promise<boolean> => {
+    if (!activeProject) return false;
+    let nextScenes = [...activeProject.scenes];
+    try {
+      for (const scene of activeProject.scenes) {
+        const draft = sceneDrafts[scene.id];
+        if (!draft) continue;
+        const changed = ["startSec", "endSec", "lyricSegment", "shotType", "imagePrompt", "motionPrompt", "castArtistIds"]
+          .some((key) => draft[key as keyof Scene] !== scene[key as keyof Scene]);
+        if (!changed) continue;
+        const payload: Record<string, unknown> = { ...draft };
+        if (typeof payload.castArtistIds === "string") {
+          try { payload.castArtistIds = JSON.parse(payload.castArtistIds); } catch { payload.castArtistIds = []; }
+        }
+        const response = await fetch(`/api/scenes/${scene.id}`, {
+          method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Could not save a scene before continuing.");
+        nextScenes = nextScenes.map((item) => item.id === scene.id ? data.scene : item);
+      }
+      const latestProject = activeProjectRef.current?.id === activeProject.id
+        ? activeProjectRef.current
+        : activeProject;
+      onProjectUpdated({ ...latestProject, scenes: nextScenes });
+      return true;
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : "Could not save scene changes before continuing.");
+      return false;
     }
   };
 
@@ -912,6 +1056,8 @@ export const MvStudio: React.FC<MvStudioProps> = ({
 
   const handleRenderVideo = async () => {
     if (!activeProject) return;
+    if (!(await handleSaveProjectMeta())) return;
+    if (!(await flushPendingSceneDrafts())) return;
     setError(null);
     setStatusNotice(null);
     setRenderingVideo(true);
@@ -1376,6 +1522,13 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
         </div>
       ) : (
         <div className="space-y-8">
+          <div className="rounded-xl border border-emerald-800/50 bg-emerald-950/20 px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div><p className="text-sm font-semibold text-emerald-200">Project autosave is on</p><p className="text-xs text-zinc-400">Each step's settings, lyrics, cast, and scene edits are saved to this project as you work.</p></div>
+            <span className={"text-xs font-semibold " + (autoSaveState === "error" ? "text-red-300" : autoSaveState === "saving" ? "text-amber-300" : "text-emerald-300")}>
+              {autoSaveState === "saving" || Object.values(sceneBusy).includes("saving") ? "Saving changes…" : autoSaveState === "error" ? "Autosave needs attention" : "All changes saved"}
+            </span>
+          </div>
+
           {/* Production Workflow Navigator (Strict 01 -> 05 Order) */}
           <nav
             aria-label="Music video production steps"
@@ -1397,7 +1550,7 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
               {
                 id: "step-keyframes",
                 num: "03",
-                label: "LTX Scenes",
+                label: "Scene Settings",
                 done: activeProject.scenes.length > 0,
               },
               {
@@ -1436,9 +1589,9 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
           </nav>
 
           {/* STEP 01: Project Details + Audio Upload & Vocal Separation */}
-          <div id="step-audio" className="grid grid-cols-1 xl:grid-cols-12 gap-6 scroll-mt-6">
+          <div id="step-audio" className="space-y-6 scroll-mt-6">
             {/* Project Details */}
-            <section className="xl:col-span-6 rounded-2xl bg-[#111114] border border-zinc-800/90 p-5 sm:p-6 space-y-5">
+            <section className="rounded-2xl bg-[#111114] border border-zinc-800/90 p-5 sm:p-6 space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-zinc-800/70">
                 <div>
                   <h2 className="text-lg font-semibold text-zinc-100">{activeProject.title}</h2>
@@ -1464,7 +1617,7 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
                     className="min-h-[44px] px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 text-sm font-medium text-zinc-100 transition-colors flex items-center gap-2"
                   >
                     {savingMeta ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-                    <span>Save Details</span>
+                    <span>Save Now</span>
                   </button>
 
                   {confirmDeleteProj ? (
@@ -1675,7 +1828,7 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
             </section>
 
             {/* Audio Upload & Whisper + Demucs Analysis Deck */}
-            <section className="xl:col-span-6 rounded-2xl bg-[#111114] border border-zinc-800/90 p-5 sm:p-6 flex flex-col justify-between gap-5">
+            <section className="rounded-2xl bg-[#111114] border border-zinc-800/90 p-5 sm:p-6 flex flex-col justify-between gap-5">
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
                   <h2 className="text-lg font-semibold text-zinc-100 flex items-center gap-2">
@@ -2162,7 +2315,7 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
           </div>
 
           {/* STEP 03: Storyboard scenes for direct text-to-video rendering */}
-          <section id="step-keyframes" className="space-y-5 scroll-mt-6">
+          <section id="step-keyframes" className="rounded-2xl bg-[#111114] border border-zinc-800/90 p-5 sm:p-6 space-y-5 scroll-mt-6">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-zinc-800/80 pb-4">
               <div>
                 <span className="font-mono text-xs text-amber-400">STEP 03</span>
@@ -2239,6 +2392,7 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
                           </div>
 
                           <div className="flex items-center gap-2">
+                            <span className="hidden sm:inline text-[10px] text-emerald-300/80">Auto-save on</span>
                             <button
                               type="button"
                               onClick={() => handleSaveScene(scene.id)}
