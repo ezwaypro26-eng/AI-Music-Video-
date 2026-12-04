@@ -197,7 +197,11 @@ export const MvStudio: React.FC<MvStudioProps> = ({
       return true;
     });
   }, [projects]);
-  const activeProject = projects.find((p) => p.id === activeProjectId) || uniqueProjects[0] || null;
+  // A null selection means the user is intentionally creating a new project.
+  // Do not silently fall back to the first existing project in that state.
+  const activeProject = activeProjectId
+    ? projects.find((p) => p.id === activeProjectId) || null
+    : null;
   const activeProjectRef = useRef<Project | null>(activeProject);
   activeProjectRef.current = activeProject;
 
