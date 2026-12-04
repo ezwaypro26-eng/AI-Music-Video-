@@ -229,7 +229,6 @@ export const MvStudio: React.FC<MvStudioProps> = ({
   const [aspectRatio, setAspectRatio] = useState<string>("16:9");
   const [videoType, setVideoType] = useState<MusicVideoType>("narrative");
   const [visualStyle, setVisualStyle] = useState<string>(DEFAULT_VIDEO_STYLE);
-  const [characterId, setCharacterId] = useState<string>("");
   const [castDraft, setCastDraft] = useState<CastDraftEntry[]>([]);
   const [castPickerId, setCastPickerId] = useState("");
 
@@ -350,7 +349,6 @@ export const MvStudio: React.FC<MvStudioProps> = ({
     setAspectRatio(activeProject.aspectRatio || "16:9");
     setVideoType(normalizeMusicVideoType(activeProject.videoType));
     setVisualStyle(normalizeVideoStyle(activeProject.visualStyle));
-    setCharacterId(activeProject.characterId || "");
     const savedCast = (activeProject.castMembers || []).map((entry) => ({
       artistId: entry.artistId, role: entry.role || "Lead Vocalist", appearanceNotes: entry.appearanceNotes || "",
     }));
