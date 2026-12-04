@@ -219,8 +219,6 @@ async function generateVideoWithAgnes(
 
   // Agnes free-trial video access is rate-limited. Serialize submissions across
   // all projects at no more than one per minute; polling does not count as a new generation.
-  await waitForAgnesSubmissionSlot();
-
   const safeImages = referenceImages.filter((url) => /^https:\/\//i.test(url)).slice(0, 5);
   const mode = safeImages.length ? "reference" : "text";
   const seconds = String(Math.max(4, Math.min(12, Math.ceil(durationSec))));
@@ -235,20 +233,48 @@ async function generateVideoWithAgnes(
   };
   if (safeImages.length) payload.images = safeImages;
 
-  const submittedResponse = await fetch(`${AGNES_API_BASE}/v1/videos`, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${config.apiKey}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify(payload),
-  });
-  if (!submittedResponse.ok) {
-    const detail = await submittedResponse.text();
-    throw new Error(`Agnes Video could not accept this scene (${submittedResponse.status}): ${detail.slice(0, 700)}`);
+  // Agnes can temporarily reject new jobs when its provider queue is full.
+  // Retry only that explicit response. Never retry after a successful submission:
+  // once Agnes returns a video_id, continue polling that same job instead.
+  const queueRetryDelaysMs = [60_000, 120_000, 240_000];
+  let submitted: { video_id?: string; id?: string; task_id?: string } | null = null;
+  let lastQueueError = "";
+  for (let attempt = 0; attempt <= queueRetryDelaysMs.length; attempt += 1) {
+    await waitForAgnesSubmissionSlot();
+    const submittedResponse = await fetch(`${AGNES_API_BASE}/v1/videos`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${config.apiKey}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(payload),
+    });
+    const responseText = await submittedResponse.text();
+    let responseData: any = null;
+    try { responseData = responseText ? JSON.parse(responseText) : null; } catch { /* preserve provider text below */ }
+
+    if (submittedResponse.ok) {
+      submitted = responseData as { video_id?: string; id?: string; task_id?: string } | null;
+      break;
+    }
+
+    const providerCode = String(responseData?.code || responseData?.error?.code || "");
+    const isQueueFull = submittedResponse.status === 503 && providerCode === "video_queue_full";
+    const detail = responseText.slice(0, 700);
+    if (!isQueueFull) {
+      throw new Error(`Agnes Video could not accept this scene (${submittedResponse.status}): ${detail}`);
+    }
+
+    lastQueueError = detail || "Agnes Video queue is full.";
+    if (attempt >= queueRetryDelaysMs.length) break;
+    const waitSeconds = Math.round(queueRetryDelaysMs[attempt] / 1000);
+    console.warn(`Agnes queue is full. Retrying scene submission in ${waitSeconds} seconds (attempt ${attempt + 2} of ${queueRetryDelaysMs.length + 1}).`);
+    await sleep(queueRetryDelaysMs[attempt]);
   }
 
-  const submitted = await submittedResponse.json() as { video_id?: string; id?: string; task_id?: string };
+  if (!submitted) {
+    throw new Error(`Agnes Video's queue remained full after 4 attempts. Your storyboard and scene data are unchanged. Wait a little and retry this render. Provider response: ${lastQueueError.slice(0, 400)}`);
+  }
   const videoId = String(submitted.video_id || "").trim();
   if (!videoId) {
     throw new Error("Agnes Video did not return a video_id. The task was not polled; check the Agnes API response.");
