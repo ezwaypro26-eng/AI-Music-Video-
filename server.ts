@@ -1297,6 +1297,7 @@ app.post("/api/projects", async (req: Request, res: Response) => {
         videoType,
         visualStyle: normalizeVideoStyle(req.body?.visualStyle),
         rawLyrics,
+        workflowSettings: typeof req.body?.workflowSettings === "string" ? req.body.workflowSettings : "{}",
         characterId,
         castMembers: { create: castMembers },
         status: "draft",
@@ -1330,6 +1331,18 @@ app.patch("/api/projects/:id", async (req: Request, res: Response) => {
     if (req.body?.visualStyle !== undefined) data.visualStyle = normalizeVideoStyle(req.body.visualStyle);
     if (req.body?.rawLyrics !== undefined) data.rawLyrics = String(req.body.rawLyrics);
     if (req.body?.lyricsJson !== undefined) data.lyricsJson = String(req.body.lyricsJson);
+    if (req.body?.workflowSettings !== undefined) {
+      const rawSettings = typeof req.body.workflowSettings === "string" ? req.body.workflowSettings : JSON.stringify(req.body.workflowSettings);
+      try {
+        const parsedSettings = JSON.parse(rawSettings);
+        if (parsedSettings && typeof parsedSettings === "object" && !Array.isArray(parsedSettings)) {
+          data.workflowSettings = JSON.stringify(parsedSettings);
+        }
+      } catch {
+        res.status(400).json({ error: "Workflow settings must be valid JSON." });
+        return;
+      }
+    }
     if (req.body?.characterId !== undefined) data.characterId = req.body.characterId ? String(req.body.characterId) : null;
     if (req.body?.castMembers !== undefined) {
       const castMembers = normalizeCastInput(req.body.castMembers, req.body?.characterId);
