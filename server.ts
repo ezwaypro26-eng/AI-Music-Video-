@@ -336,7 +336,7 @@ async function getAgnesReferenceImages(
       ? [{ artistId: project.character.id, role: "Lead Vocalist", appearanceNotes: "Preserve the reference portrait styling.", artist: project.character }]
       : [];
 
-  const references = await Promise.all(selected.slice(0, 5).map(async (entry: any) => {
+  const references = await Promise.all(selected.slice(0, 4).map(async (entry: any) => {
     const artist = entry.artist;
     const storedPath = String(artist?.refImagePath || "").trim();
     if (!storedPath) {
@@ -361,6 +361,26 @@ async function getAgnesReferenceImages(
     };
   }));
   return references.filter((item): item is NonNullable<typeof item> => Boolean(item?.url));
+}
+
+async function getStoryboardImageReference(
+  imagePath: string | null | undefined,
+  shotNumber: number
+): Promise<{ url: string }> {
+  const objectPath = getPublicAssetObjectPath(String(imagePath || ""));
+  if (!objectPath || !objectPath.startsWith("scenes/")) {
+    throw new Error(`Storyboard image for Shot ${shotNumber} is missing or is not stored in the scene library. Generate or upload the scene image before rendering.`);
+  }
+  await restorePublicAssetFromSupabase(`/${objectPath}`);
+  const absolutePath = path.resolve(PUBLIC_DIR, objectPath);
+  if (!absolutePath.startsWith(path.resolve(PUBLIC_DIR) + path.sep)) {
+    throw new Error(`Storyboard image for Shot ${shotNumber} has an invalid storage path.`);
+  }
+  const stat = await fs.promises.stat(absolutePath).catch(() => null);
+  if (!stat?.isFile() || stat.size < 1024) {
+    throw new Error(`Storyboard image for Shot ${shotNumber} is missing or incomplete. Regenerate or re-upload that scene image.`);
+  }
+  return { url: await createNocturneSignedUrl(objectPath, 3600) };
 }
 
 function getGeminiKey(): string | null {
@@ -2722,6 +2742,14 @@ async function runRenderPipeline(
     if (readyScenes.length === 0) {
       throw new Error("Add at least one storyboard scene before rendering.");
     }
+    if (!getAgnesVideoConfig()) {
+      throw new Error("Storyboard image-to-video rendering requires AGNES_API_KEY. Text-only LTX rendering is intentionally not used because it would ignore your storyboard images.");
+    }
+    const missingStoryboardImages = await getMissingProjectKeyframes(readyScenes);
+    if (missingStoryboardImages.length) {
+      const missingShots = missingStoryboardImages.map((item) => `Shot ${item.shotNumber}`).join(", ");
+      throw new Error(`Every storyboard scene needs its own generated or uploaded image before video rendering. Missing images: ${missingShots}.`);
+    }
 
     const { width, height } = getDimensionsForAspectRatio(project.aspectRatio);
     const fps = 24;
@@ -2735,7 +2763,7 @@ async function runRenderPipeline(
       : null;
 
     const orderedClipPaths: Array<string | null> = new Array(readyScenes.length).fill(null);
-    const CONCURRENCY = getAgnesVideoConfig() ? 1 : Math.min(8, readyScenes.length);
+    const CONCURRENCY = 1;
     let nextQueueIdx = 0;
     const activeShotNumbers = new Set<number>();
 
@@ -2761,6 +2789,7 @@ async function runRenderPipeline(
       updateParallelStep();
 
       try {
+        const storyboardImage = await getStoryboardImageReference(s.imagePath, shotNum);
         const stylePreset = getVideoStyle(project.visualStyle);
         const sceneCastIds = (() => {
           try {
@@ -2785,16 +2814,18 @@ async function runRenderPipeline(
           .join("; ");
         const referenceProfiles = await getAgnesReferenceImages(project, sceneCastIds);
         const referenceInstructions = referenceProfiles.map((artist, index) =>
-          `<Picture ${index + 1}> is the exact visual identity of ${artist.name}, the ${artist.role}. Preserve this person's face, skin tone, hair, age, body type, and distinguishing features exactly. Wardrobe: ${artist.outfit} Physical description: ${artist.description}.`
+          `<Picture ${index + 2}> is the exact visual identity of ${artist.name}, the ${artist.role}. Preserve this person's face, skin tone, hair, age, body type, and distinguishing features exactly. Wardrobe: ${artist.outfit} Physical description: ${artist.description}.`
         ).join("\n");
         const prompt = [
-          "Generate one coherent, live-action music-video clip. Follow the described storyboard scene literally and prioritize the named lead character and exact action over stylistic improvisation.",
+          "Generate one coherent, live-action image-to-video music-video clip. The first supplied image is the approved storyboard keyframe for this exact scene. Animate that image; preserve its subjects, identities, wardrobe, location, composition, lighting, and props. Do not replace it with a newly invented scene.",
+          "The storyboard keyframe is the visual source of truth. Keep the same people and environment from the image while adding only the motion described below.",
           `PROJECT: ${project.title}.`,
           `OVERALL STORY CONCEPT — preserve this story and its world: ${project.concept || "Use the lyric-specific scene description as the story direction"}.`,
           `MUSIC VIDEO FORMAT: ${project.videoType || "narrative"}.`,
           `THIS EXACT STORYBOARD SCENE — reproduce these subjects, setting, props, and action: ${s.imagePrompt || "Cinematic music video scene"}.`,
           `LYRIC MEANING AND ACTION TO VISUALIZE: ${s.lyricSegment ? `"${s.lyricSegment}"` : "Instrumental passage"}.`,
           sceneCast ? `ONLY VISIBLE ARTISTS ALLOWED: ${sceneCast}. Do not add other people, couples, dancers, or background performers unless explicitly named in this scene.` : "Do not introduce any additional lead characters or couples; show only subjects explicitly described in this scene.",
+          "PICTURE 1 is the exact storyboard frame to animate. The remaining pictures, if supplied, are artist identity references only.",
           referenceInstructions,
           `SHOT CATEGORY: ${String(s.shotType || "broll").toUpperCase()}.`,
           `CAMERA AND SUBJECT MOVEMENT: ${s.motionPrompt || "Purposeful cinematic camera movement"}.`,
@@ -2809,21 +2840,15 @@ async function runRenderPipeline(
           orderIndex: s.orderIndex,
           shotType: s.shotType,
           state: "rendering",
-          label: getAgnesVideoConfig()
-            ? "Generating with Agnes Video 2.5 Flash using approved character references..."
-            : "Generating video directly from storyboard text with LTX-2.5...",
+          label: "Animating the approved storyboard image with Agnes Video 2.5 Flash...",
         };
-        if (getAgnesVideoConfig()) {
-          await generateVideoWithAgnes(
-            prompt,
-            ratioArg,
-            duration,
-            referenceProfiles.map((artist) => artist.url),
-            rawClipAbs
-          );
-        } else {
-          await generateVideoWithModalLtx(prompt, ratioArg, rawClipAbs);
-        }
+        await generateVideoWithAgnes(
+          prompt,
+          ratioArg,
+          duration,
+          [storyboardImage.url, ...referenceProfiles.map((artist) => artist.url)].slice(0, 5),
+          rawClipAbs
+        );
 
         // Trim/scale downloaded clip to exact (endSec - startSec) at 24fps (1920x1080 or 1080x1920)
         job.scenes[s.id] = {
@@ -3044,8 +3069,14 @@ app.post("/api/projects/:id/render", async (req: Request, res: Response) => {
 
     const readyScenes = project.scenes;
     if (project.audioPath) await restorePublicAssetFromSupabase(project.audioPath);
-    if (!getAgnesVideoConfig() && !getModalLtxConfig()) {
-      res.status(400).json({ error: "Video generation is not connected. Configure AGNES_API_KEY or the existing MODAL_LTX_URL and MODAL_LTX_API_TOKEN in Render." });
+    if (!getAgnesVideoConfig()) {
+      res.status(400).json({ error: "Storyboard image-to-video rendering requires AGNES_API_KEY. Text-only LTX rendering is not used because it would ignore the storyboard images." });
+      return;
+    }
+    const missingStoryboardImages = await getMissingProjectKeyframes(readyScenes);
+    if (missingStoryboardImages.length) {
+      const missingShots = missingStoryboardImages.map((item) => `Shot ${item.shotNumber}`).join(", ");
+      res.status(400).json({ error: `Generate or upload an image for every storyboard scene before rendering. Missing images: ${missingShots}.` });
       return;
     }
 
@@ -3072,7 +3103,7 @@ app.post("/api/projects/:id/render", async (req: Request, res: Response) => {
       totalScenes: readyScenes.length,
       completedScenes: 0,
       currentSceneIndex: readyScenes[0].orderIndex,
-      currentStep: `Starting ${getAgnesVideoConfig() ? "Agnes Video 2.5 Flash" : "LTX-2.5"} render for ${readyScenes.length} scenes...`,
+      currentStep: `Starting storyboard image-to-video render for ${readyScenes.length} scenes with Agnes Video 2.5 Flash...`,
       scenes: sceneMap,
       error: null,
       startedAt: Date.now(),
