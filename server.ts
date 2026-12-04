@@ -3211,19 +3211,67 @@ app.use((err: unknown, _req: Request, res: Response, next: (error?: unknown) => 
 async function startServer() {
   if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required. Configure the Nocturne Supabase PostgreSQL connection in Render.");
   await prisma.$connect();
-  const databaseContext = await prisma.$queryRaw<Array<{ schema: string }>>`SELECT current_schema() AS schema`;
-  if (databaseContext[0]?.schema !== "nocturne") {
-    throw new Error(`Nocturne database connection resolved to schema ${databaseContext[0]?.schema || "unknown"}, not nocturne. Refusing to start.`);
+  const databaseState = await prisma.$queryRaw<Array<{
+    schema: string;
+    applicationTableCount: number;
+    hasMigrationHistory: boolean;
+  }>>`
+    SELECT
+      current_schema() AS schema,
+      (
+        SELECT COUNT(*)::int
+        FROM information_schema.tables
+        WHERE table_schema = 'nocturne'
+          AND table_name IN ('Character', 'Project', 'Scene', 'ProjectCast')
+      ) AS "applicationTableCount",
+      EXISTS (
+        SELECT 1
+        FROM information_schema.tables
+        WHERE table_schema = 'nocturne'
+          AND table_name = '_prisma_migrations'
+      ) AS "hasMigrationHistory"
+  `;
+  const state = databaseState[0];
+  if (state?.schema !== "nocturne") {
+    throw new Error(`Nocturne database connection resolved to schema ${state?.schema || "unknown"}, not nocturne. Refusing to start.`);
   }
 
-  // Keep the additive Project settings column in sync before serving API requests.
-  // Render currently starts server.ts directly, so package.json's db:push start
-  // script can be bypassed. This idempotent migration touches only Nocturne's
-  // own schema and never alters the existing EZCopyRight tables.
-  await prisma.$executeRawUnsafe(
-    `ALTER TABLE "nocturne"."Project" ADD COLUMN IF NOT EXISTS "workflowSettings" TEXT NOT NULL DEFAULT '{}'`
-  );
-  console.log("Nocturne database schema is up to date.");
+  // Existing installations were originally provisioned with prisma db push.
+  // Adopt their four existing Nocturne tables into migration history exactly once.
+  // A fresh database has no application tables and runs the baseline normally.
+  if (!state.hasMigrationHistory && state.applicationTableCount === 4) {
+    const baseline = await execFileAsync("npx", [
+      "prisma", "migrate", "resolve", "--applied", "20261204080000_baseline_nocturne",
+    ], { cwd: ROOT_DIR, env: process.env, maxBuffer: 10 * 1024 * 1024 });
+    if (baseline.stdout.trim()) console.log(baseline.stdout.trim());
+    if (baseline.stderr.trim()) console.log(baseline.stderr.trim());
+  } else if (!state.hasMigrationHistory && state.applicationTableCount !== 0) {
+    throw new Error(
+      `Nocturne database has an incomplete schema (${state.applicationTableCount}/4 expected tables) and no Prisma migration history. Refusing to modify it automatically.`
+    );
+  }
+
+  // Apply only checked-in, ordered migrations. Any migration failure stops startup.
+  const migration = await execFileAsync("npx", ["prisma", "migrate", "deploy"], {
+    cwd: ROOT_DIR,
+    env: process.env,
+    maxBuffer: 10 * 1024 * 1024,
+  });
+  if (migration.stdout.trim()) console.log(migration.stdout.trim());
+  if (migration.stderr.trim()) console.log(migration.stderr.trim());
+
+  const settingsColumn = await prisma.$queryRaw<Array<{ exists: boolean }>>`
+    SELECT EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'nocturne'
+        AND table_name = 'Project'
+        AND column_name = 'workflowSettings'
+    ) AS exists
+  `;
+  if (!settingsColumn[0]?.exists) {
+    throw new Error("Nocturne database migrations completed without the required Project.workflowSettings column.");
+  }
+  console.log("Nocturne Prisma migrations applied and verified successfully.");
   console.log("Nocturne connected to its isolated Supabase PostgreSQL schema.");
 
   const httpServer = http.createServer(app);
