@@ -135,6 +135,9 @@ export default function App() {
     if (activeTab === "locker") {
       setLockerComposerOpen(true);
     } else {
+      // Start a genuinely new project instead of leaving the previous
+      // project selected behind the creation form.
+      setActiveProjectId(null);
       setNewProjectOpen(true);
     }
   };
