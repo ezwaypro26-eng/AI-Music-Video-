@@ -143,6 +143,16 @@ function formatTimecode(seconds: number): string {
   return `${String(mins).padStart(2, "0")}:${secs.toFixed(1).padStart(4, "0")}`;
 }
 
+function formatRemainingTime(seconds: number): string {
+  const safe = Math.max(0, Math.ceil(seconds));
+  if (safe < 60) return "less than 1 minute";
+  const minutes = Math.ceil(safe / 60);
+  if (minutes < 60) return "about " + minutes + " min";
+  const hours = Math.floor(minutes / 60);
+  const remainder = minutes % 60;
+  return remainder ? "about " + hours + " hr " + remainder + " min" : "about " + hours + " hr";
+}
+
 function parseLyricsJson(raw: string | undefined): TimestampSegment[] {
   if (!raw) return [];
   try {
@@ -252,6 +262,8 @@ export const MvStudio: React.FC<MvStudioProps> = ({
   const [renderJob, setRenderJob] = useState<RenderJob | null>(null);
   const [analyzingAudio, setAnalyzingAudio] = useState(false);
   const [sceneBusy, setSceneBusy] = useState<Record<string, string>>({});
+  const [operationStartedAt, setOperationStartedAt] = useState<number | null>(null);
+  const [estimateClock, setEstimateClock] = useState(Date.now());
   const [sceneDrafts, setSceneDrafts] = useState<Record<string, Partial<Scene>>>({});
   const [error, setError] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
@@ -259,6 +271,18 @@ export const MvStudio: React.FC<MvStudioProps> = ({
   const [confirmSectionStoryboard, setConfirmSectionStoryboard] = useState(false);
 
   const analyzeAudioInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const isBusy = Boolean(creatingProject || analyzingAudio || generatingStoryboard || splitting || savingMeta || processingStage || renderingVideo || Object.keys(sceneBusy).length);
+    if (!isBusy) return;
+    const timer = window.setInterval(() => setEstimateClock(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [creatingProject, analyzingAudio, generatingStoryboard, splitting, savingMeta, processingStage, renderingVideo, sceneBusy]);
+
+  const activeOperationName = processingStage || (analyzingAudio ? "Audio analysis (Whisper + Demucs)" : generatingStoryboard ? "Storyboard generation" : splitting ? "Lyric-to-scene splitting" : Object.values(sceneBusy).includes("generating") ? "Scene image generation" : Object.keys(sceneBusy).length ? "Scene image upload" : creatingProject ? "Project creation" : savingMeta ? "Saving project details" : "Processing");
+  const activeOperationEstimateSeconds = analyzingAudio ? Math.max(90, Math.min(600, Math.round((songDurationSec || 180) * 0.75 + 60))) : generatingStoryboard ? Math.max(30, Math.round((activeProject?.scenes.length || 8) * 2.5 + 30)) : splitting ? 25 : Object.values(sceneBusy).includes("generating") ? 90 : Object.keys(sceneBusy).length ? 20 : creatingProject ? 30 : savingMeta ? 10 : 45;
+  const activeOperationElapsedSeconds = operationStartedAt ? Math.max(0, (estimateClock - operationStartedAt) / 1000) : 0;
+  const activeOperationRemainingSeconds = activeOperationEstimateSeconds - activeOperationElapsedSeconds;
 
   useEffect(() => {
     if (!newProjectOpen) return;
@@ -488,7 +512,8 @@ export const MvStudio: React.FC<MvStudioProps> = ({
     setError(null);
     setStatusNotice(null);
     setCreatingProject(true);
-    setProcessingStage("Creating project in SQLite...");
+    setOperationStartedAt(Date.now());
+    setProcessingStage("Creating project...");
 
     try {
       const inferredTitle =
@@ -559,6 +584,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
       setCreatingProject(false);
       setAnalyzingAudio(false);
       setProcessingStage(null);
+      setOperationStartedAt(null);
     }
   };
 
@@ -567,6 +593,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
     setError(null);
     setStatusNotice(null);
     setAnalyzingAudio(true);
+    setOperationStartedAt(Date.now());
     setProcessingStage(
       "Saving song.mp3, then running Hugging Face Whisper and Demucs on Modal..."
     );
@@ -597,6 +624,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
     } finally {
       setAnalyzingAudio(false);
       setProcessingStage(null);
+      setOperationStartedAt(null);
       if (analyzeAudioInputRef.current) {
         analyzeAudioInputRef.current.value = "";
       }
@@ -657,6 +685,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
     setError(null);
     setStatusNotice(null);
     setGeneratingStoryboard(true);
+    setOperationStartedAt(Date.now());
     const activeTypeLabel =
       MUSIC_VIDEO_TYPES.find((t) => t.id === videoType)?.label || "Narrative + Performance";
     setProcessingStage(
@@ -696,6 +725,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
     } finally {
       setGeneratingStoryboard(false);
       setProcessingStage(null);
+      setOperationStartedAt(null);
     }
   };
 
@@ -705,6 +735,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
     setError(null);
     setStatusNotice(null);
     setSplitting(true);
+    setOperationStartedAt(Date.now());
     try {
       const res = await fetch(`/api/projects/${activeProject.id}/split-lyrics`, {
         method: "POST",
@@ -731,6 +762,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
       setError(err instanceof Error ? err.message : "Failed to generate scenes.");
     } finally {
       setSplitting(false);
+      setOperationStartedAt(null);
     }
   };
 
@@ -823,6 +855,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
       });
     }
     setSceneBusy((prev) => ({ ...prev, [sceneId]: "generating" }));
+    setOperationStartedAt(Date.now());
     try {
       const res = await fetch(`/api/scenes/${sceneId}/generate-image`, {
         method: "POST",
@@ -841,6 +874,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
         delete copy[sceneId];
         return copy;
       });
+      setOperationStartedAt(null);
     }
   };
 
@@ -950,7 +984,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
       </div>
 
       {/* Prominent Processing Spinner Banner */}
-      {(analyzingAudio || generatingStoryboard || processingStage) && (
+      {(analyzingAudio || generatingStoryboard || processingStage || splitting || Object.keys(sceneBusy).length > 0 || creatingProject || savingMeta) && (
         <div
           role="status"
           aria-live="polite"
@@ -961,8 +995,10 @@ export const MvStudio: React.FC<MvStudioProps> = ({
             <p className="text-sm font-semibold text-amber-100">
               Studio Pipeline Active
             </p>
-            <p className="text-xs sm:text-sm text-amber-200/85">
-              {processingStage || "Processing request..."}
+            <p className="text-xs sm:text-sm text-amber-200/85">{activeOperationName}</p>
+            <p className="text-xs text-amber-300/90 tabular-nums">
+              {activeOperationRemainingSeconds >= 0 ? "Estimated time remaining: " + formatRemainingTime(activeOperationRemainingSeconds) : "Taking longer than the initial estimate; still working."}
+              <span className="text-amber-200/60"> · estimates adjust as work progresses</span>
             </p>
           </div>
         </div>
@@ -2510,9 +2546,18 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
                       </p>
                     </div>
                   </div>
-                  <span className="font-mono text-sm text-amber-400 tabular-nums shrink-0">
-                    {renderJob.completedScenes} / {renderJob.totalScenes} scenes
-                  </span>
+                  <div className="text-right shrink-0">
+                    <span className="block font-mono text-sm text-amber-400 tabular-nums">{renderJob.completedScenes} / {renderJob.totalScenes} scenes</span>
+                    <span className="block text-xs text-amber-200/80 tabular-nums">
+                      {(() => {
+                        const remainingScenes = Math.max(0, renderJob.totalScenes - renderJob.completedScenes);
+                        const elapsedSeconds = Math.max(1, (estimateClock - renderJob.startedAt) / 1000);
+                        const secondsPerScene = renderJob.completedScenes > 0 ? Math.max(60, elapsedSeconds / renderJob.completedScenes) : 180;
+                        const estimateSeconds = remainingScenes * secondsPerScene + (remainingScenes > 0 ? 60 : 0);
+                        return remainingScenes > 0 ? "Estimated remaining: " + formatRemainingTime(estimateSeconds) : "Finalizing video...";
+                      })()}
+                    </span>
+                  </div>
                 </div>
 
                 <div className="w-full h-2.5 rounded-md bg-zinc-900 border border-zinc-800 overflow-hidden">
