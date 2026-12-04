@@ -31,6 +31,7 @@ model Project {
   visualStyle    String     @default("anamorphic-blockbuster")
   rawLyrics      String     @default("")
   lyricsJson     String     @default("[]")
+  workflowSettings String   @default("{}")
   audioPath      String?
   vocalStemPath  String?
   characterId    String?
