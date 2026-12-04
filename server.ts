@@ -9,7 +9,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import multer from "multer";
 import { PrismaClient } from "@prisma/client";
-import { GoogleGenAI } from "@google/genai";
+import OpenAI from "openai";
 import { getVideoStyle, normalizeVideoStyle } from "./src/lib/videoStyles";
 
 const execFileAsync = promisify(execFile);
@@ -382,11 +382,6 @@ async function getStoryboardImageReference(
   return { url: await createNocturneSignedUrl(objectPath, 3600) };
 }
 
-function getGeminiKey(): string | null {
-  const key = process.env.GEMINI_API_KEY?.trim();
-  if (!key || key === "MY_GEMINI_API_KEY") return null;
-  return key;
-}
 
 function getOpenAiKey(): string | null {
   const key = process.env.OPENAI_API_KEY?.trim();
@@ -1959,7 +1954,7 @@ LIP-SYNC GATING IS STRICT and applies in every video mode, including Performance
   }
 });
 
-// ---------- AI Director Storyboard (OpenAI gpt-4o Structured JSON) ----------
+// ---------- AI Director Storyboard (OpenAI GPT-4o Structured JSON) ----------
 const DIRECTOR_FRAMINGS = ["Wide", "Close-Up", "Medium Close-Up", "Low Angle", "Tracking"];
 
 const MUSIC_VIDEO_TYPE_DIRECTIONS: Record<MusicVideoType, string> = {
@@ -1979,10 +1974,10 @@ app.post("/api/projects/:id/generate-storyboard", async (req: Request, res: Resp
   const id = String(req.params.id);
 
   try {
-    const geminiKey = getGeminiKey();
-    if (!geminiKey) {
+    const openAiKey = getOpenAiKey();
+    if (!openAiKey) {
       res.status(400).json({
-        error: "GEMINI_API_KEY is not configured. Add GEMINI_API_KEY in Render Secrets to run the Gemini AI Director.",
+        error: "OPENAI_API_KEY is not configured. Add OPENAI_API_KEY in Render Secrets to run the GPT-4o AI Director.",
       });
       return;
     }
@@ -2093,7 +2088,7 @@ app.post("/api/projects/:id/generate-storyboard", async (req: Request, res: Resp
         : songDurationSec;
 
     const targetSpanSec = Number((rangeEnd - rangeStart).toFixed(1));
-    const gemini = new GoogleGenAI({ apiKey: geminiKey });
+    const openai = new OpenAI({ apiKey: openAiKey });
 
     // Split selected range (or full song) into ~45s windows run in parallel
     const WINDOW_SEC = 45;
@@ -2257,19 +2252,23 @@ Return the exact JSON schema requested. Do not add keys, markdown, commentary, o
           windowWhisperSegments: localSegments,
         };
 
-        const completion = await gemini.models.generateContent({
-          model: "gemini-2.5-flash",
-          contents: systemPrompt + "\n\nOUTPUT JSON SCHEMA:\n" + JSON.stringify(storyboardSchema.schema) + "\n\nUSER INPUT JSON:\n" + JSON.stringify(userPayload),
-          config: {
-            responseMimeType: "application/json",
-            temperature: 0.7,
-            maxOutputTokens: 8192,
+        const completion = await openai.chat.completions.create({
+          model: "gpt-4o",
+          temperature: 0.7,
+          max_tokens: 4096,
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: JSON.stringify(userPayload) },
+          ],
+          response_format: {
+            type: "json_schema",
+            json_schema: storyboardSchema,
           },
         });
 
-        const content = completion.text;
+        const content = completion.choices[0]?.message?.content;
         if (!content) {
-          throw new Error(`Gemini 2.5 Flash returned empty content for segment ${win.start}s-${win.end}s.`);
+          throw new Error(`GPT-4o returned empty content for segment ${win.start}s-${win.end}s.`);
         }
         const parsed = JSON.parse(content) as {
           scenes?: Array<{
@@ -2289,7 +2288,7 @@ Return the exact JSON schema requested. Do not add keys, markdown, commentary, o
 
     const rawScenes = chunkResults.flat();
     if (rawScenes.length === 0) {
-      throw new Error("Gemini 2.5 Flash did not return any storyboard scenes.");
+      throw new Error("GPT-4o did not return any storyboard scenes.");
     }
 
     // Preserve the user's existing storyboard when generating a section.
@@ -2411,7 +2410,7 @@ Return the exact JSON schema requested. Do not add keys, markdown, commentary, o
     res.json({ project: updated });
   } catch (err) {
     console.error("POST /api/projects/:id/generate-storyboard failed:", err);
-    const message = err instanceof Error ? err.message : "Failed to generate Gemini AI Director storyboard.";
+    const message = err instanceof Error ? err.message : "Failed to generate OpenAI GPT-4o AI Director storyboard.";
     res.status(500).json({ error: message });
   }
 });
