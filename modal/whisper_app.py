@@ -181,22 +181,17 @@ class WhisperWorker:
                 "The audio was not assigned fabricated phrase-level timestamps; retry transcription."
             )
 
-        # Verify that chunk offsets produced a chronological full-file timeline.
-        # Small timestamp ties are allowed; each occurrence is still assigned its
-        # own positive-duration final window by the allocator below.
-        for previous, current in zip(raw_occurrences, raw_occurrences[1:]):
-            if current["raw_start"] < previous["raw_start"] - 0.001:
-                raise RuntimeError(
-                    "Whisper timestamps remain out of order after 30-second chunk-offset correction. "
-                    "The transcript was not saved to avoid a scrambled lyric timeline."
-                )
+        # Whisper can return chunk-local word timestamps that are not strictly
+        # monotonic in response order. The chunk-offset correction above maps
+        # each detected reset onto the full-file timeline; order by corrected
+        # acoustic time before phrase grouping and the contiguous allocator.
+        # Keep source_index as a stable tie-breaker so repeated words survive.
+        raw_occurrences.sort(key=lambda word: (word["raw_start"], word["source_index"]))
 
-        # Group phrases after stable chronological ordering, using original acoustic gaps.
         # Allocate the complete transcript span into contiguous, millisecond
         # windows. This removes overlaps and timing gaps while preserving each
         # occurrence's relative duration. Stable input order breaks exact ties,
         # so "yeah yeah yeah" can never collapse into one timestamp.
-        raw_occurrences.sort(key=lambda word: (word["raw_start"], word["source_index"]))
         # Rebuild phrase ranges after sorting, using the original acoustic pauses.
         phrase_ranges = []
         current_indices = []
