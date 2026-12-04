@@ -217,10 +217,17 @@ async function generateVideoWithAgnes(
     throw new Error(`Agnes Video 2.5 Flash supports up to 12 seconds per scene. Shorten or split this scene (currently ${durationSec.toFixed(1)} seconds).`);
   }
 
-  // Agnes free-trial video access is rate-limited. Serialize submissions across
-  // all projects at no more than one per minute; polling does not count as a new generation.
-  const safeImages = referenceImages.filter((url) => /^https:\/\//i.test(url)).slice(0, 5);
-  const mode = safeImages.length ? "reference" : "text";
+  // The first image is always the approved storyboard frame. Never silently
+  // fall back to text-to-video: without that frame this scene cannot be rendered.
+  const storyboardImage = String(referenceImages[0] || "").trim();
+  if (!/^https:\/\//i.test(storyboardImage)) {
+    throw new Error("Storyboard image-to-video cannot start: the approved storyboard image URL is missing or invalid. Re-save or upload this scene image and retry.");
+  }
+  const safeImages = [
+    storyboardImage,
+    ...referenceImages.slice(1).filter((url) => /^https:\/\//i.test(url)),
+  ].slice(0, 5);
+  const mode = "reference";
   const seconds = String(Math.max(4, Math.min(12, Math.ceil(durationSec))));
   const payload: Record<string, unknown> = {
     model: config.model,

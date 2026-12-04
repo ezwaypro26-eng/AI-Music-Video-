@@ -2724,10 +2724,10 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
                   )}
                 </p>
                 <p className="text-xs text-zinc-500 mt-2">
-                  The original uploaded song is added to the final MP4. Agnes generates scenes from storyboard text and approved Artist Locker character references; generated mouth movements are not synchronized to the imported vocals.
+                  The original uploaded song is added to the final MP4. Agnes animates each approved storyboard image; Artist Locker portraits are additional identity references. Generated mouth movements are not synchronized to the imported vocals.
                 </p>
               </div>
-              <span className="text-xs text-zinc-400 font-mono shrink-0">Agnes Video 2.5 Flash · 720p text + reference video</span>
+              <span className="text-xs text-zinc-400 font-mono shrink-0">Agnes Video 2.5 Flash · 720p image-to-video</span>
             </div>
 
             <div className="space-y-2">
@@ -2740,7 +2740,7 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
                     {
                       id: "turbo",
                       title: "Agnes Video 2.5 Flash",
-                      meta: "Text-to-video + Artist Locker references · 720p trial",
+                      meta: "Storyboard image-to-video + Artist Locker identity references · 720p",
                     },
                   ] as const
                 ).map((preset) => {
