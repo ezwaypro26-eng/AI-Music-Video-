@@ -733,8 +733,8 @@ export const MvStudio: React.FC<MvStudioProps> = ({
     }
   };
 
-  const handleSaveProjectMeta = async () => {
-    if (!activeProject) return;
+  const handleSaveProjectMeta = async (): Promise<boolean> => {
+    if (!activeProject) return false;
     setError(null);
     setStatusNotice(null);
     setSavingMeta(true);
@@ -759,8 +759,10 @@ export const MvStudio: React.FC<MvStudioProps> = ({
       if (!res.ok) throw new Error(data.error || "Failed to save project.");
       onProjectUpdated(data.project);
       setStatusNotice("Project details saved.");
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save project.");
+      return false;
     } finally {
       setSavingMeta(false);
       setOperationStartedAt(null);
@@ -787,6 +789,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
       return;
     }
 
+    if (!(await handleSaveProjectMeta())) return;
     setError(null);
     setStatusNotice(null);
     setGeneratingStoryboard(true);
@@ -812,6 +815,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
           characterId: castDraft[0]?.artistId || characterId || null,
           castMembers: castDraft.map((entry, index) => ({ ...entry, sortOrder: index + 1 })),
           visualStyle,
+          workflowSettings: JSON.stringify({ scopeMode, sectionStartSec, sectionEndSec, secPerScene, renderQualityMode }),
           scopeMode,
           sectionStartSec,
           sectionEndSec: clampedSectionEndSec,
@@ -837,6 +841,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
 
   const handleSplitLyrics = async (options: { useAiDirector?: boolean; useWhisperTimestamps?: boolean }) => {
     if (!activeProject) return;
+    if (!(await handleSaveProjectMeta())) return;
     setError(null);
     setStatusNotice(null);
     setSplitting(true);
@@ -1015,6 +1020,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
 
   const handleRenderVideo = async () => {
     if (!activeProject) return;
+    if (!(await handleSaveProjectMeta())) return;
     setError(null);
     setStatusNotice(null);
     setRenderingVideo(true);
