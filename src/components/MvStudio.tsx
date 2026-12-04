@@ -801,8 +801,8 @@ export const MvStudio: React.FC<MvStudioProps> = ({
       MUSIC_VIDEO_TYPES.find((t) => t.id === videoType)?.label || "Narrative + Performance";
     setProcessingStage(
       scopeMode === "section"
-        ? `GPT-4o AI Director (${activeTypeLabel}) is directing ${formatTimecode(sectionStartSec)}–${formatTimecode(clampedSectionEndSec)} in consecutive 4.0–5.5s shots...`
-        : `GPT-4o AI Director (${activeTypeLabel}) is breaking your full song into consecutive 4.0–5.5s shots...`
+        ? `Gemini AI Director (${activeTypeLabel}) is directing ${formatTimecode(sectionStartSec)}–${formatTimecode(clampedSectionEndSec)} in consecutive 4.0–5.5s shots...`
+        : `Gemini AI Director (${activeTypeLabel}) is breaking your full song into consecutive 4.0–5.5s shots...`
     );
 
     try {
@@ -829,8 +829,8 @@ export const MvStudio: React.FC<MvStudioProps> = ({
       onProjectUpdated(data.project);
       setStatusNotice(
         scopeMode === "section"
-          ? `GPT-4o (${activeTypeLabel}) created ${data.project.scenes.length} shots for ${formatTimecode(sectionStartSec)} – ${formatTimecode(clampedSectionEndSec)}.`
-          : `GPT-4o (${activeTypeLabel}) created ${data.project.scenes.length} continuous shots across the full track.`
+          ? `Gemini 2.5 Flash (${activeTypeLabel}) created ${data.project.scenes.length} shots for ${formatTimecode(sectionStartSec)} – ${formatTimecode(clampedSectionEndSec)}.`
+          : `Gemini 2.5 Flash (${activeTypeLabel}) created ${data.project.scenes.length} continuous shots across the full track.`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to generate storyboard.");
@@ -1797,47 +1797,13 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
                   </select>
                 </div>
 
-                <div className="sm:col-span-4"><div className="space-y-3">
-<div><span className="block text-sm font-semibold text-zinc-100">Video Style</span><p className="text-xs text-zinc-400 mt-1">Tap a picture to choose the visual aesthetic.</p></div>
-<div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-{VIDEO_STYLES.map((style) => {
-const selected = visualStyle === style.id;
-return (
-<button
-key={style.id}
-type="button"
-aria-pressed={selected}
-onClick={() => setVisualStyle(style.id)}
-className={"group flex min-w-0 flex-col overflow-hidden rounded-2xl border text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 " + (selected ? "border-amber-400 bg-amber-400/10 shadow-lg shadow-amber-950/20" : "border-zinc-800 bg-zinc-950/70 hover:border-zinc-600")}
->
-<div
-className="relative aspect-video w-full overflow-hidden"
-style={{ background: `linear-gradient(135deg, ${style.colors[0]}, ${style.colors[1]})` }}
->
-<img
-src={getVideoStylePreview(style)}
-alt={style.name + " style preview"}
-loading="lazy"
-onError={(e) => { e.currentTarget.style.display = "none"; }}
-className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
-/>
-<div className="absolute inset-0 bg-gradient-to-t from-black/65 via-black/10 to-transparent" />
-<span className="absolute left-3 top-3 rounded-md bg-black/65 px-2 py-1 text-[9px] font-semibold tracking-[0.16em] text-white">STYLE PREVIEW</span>
-<span className="absolute bottom-3 right-3 text-3xl font-semibold text-white/75 drop-shadow-lg" aria-hidden="true">{style.motif}</span>
-</div>
-<div className="flex min-w-0 flex-1 flex-col gap-2 p-3.5">
-<div className="flex items-start justify-between gap-2">
-<span className="text-sm font-semibold leading-tight text-zinc-100">{style.name}</span>
-{selected && <CheckCircle2 className="h-4 w-4 shrink-0 text-amber-400" />}
-</div>
-<p className="text-xs leading-relaxed text-zinc-400">{style.description}</p>
-<p className="mt-auto pt-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-amber-300/90">{style.bestFor}</p>
-</div>
-</button>
-);
-})}
-</div>
-</div></div>
+                <div className="sm:col-span-4 space-y-1.5">
+                  <span className="block text-xs font-medium text-zinc-400">Selected Video Style</span>
+                  <div className="min-h-[44px] px-3.5 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-zinc-100 flex items-center">
+                    {VIDEO_STYLES.find((style) => style.id === visualStyle)?.name || "Default style"}
+                    <span className="ml-2 text-xs text-zinc-500">Chosen during project setup</span>
+                  </div>
+                </div>
                 <div className="sm:col-span-3 space-y-1.5">
                   <span className="block text-xs font-medium text-zinc-400">Frame Ratio</span>
                   <div className="grid grid-cols-2 gap-2">
@@ -2070,9 +2036,9 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
                   </p>
                 </div>
 
-                {!openaiConfigured && (
+                {!geminiConfigured && (
                   <span className="text-xs text-amber-300/90 shrink-0">
-                    Add <span className="font-mono">OPENAI_API_KEY</span> in Secrets for GPT-4o
+                    Add <span className="font-mono">GEMINI_API_KEY</span> in Render Secrets for Gemini AI Director
                   </span>
                 )}
               </div>
@@ -2375,7 +2341,7 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
 
             {activeProject.scenes.length === 0 ? (
               <div className="rounded-2xl bg-[#111114] border border-zinc-800/80 p-10 text-center text-sm text-zinc-400">
-                No scenes yet. Tap <span className="text-amber-400 font-medium">Generate Storyboard</span> above to have GPT-4o direct your entire song into continuous 4.0–5.5s shots.
+                No scenes yet. Tap <span className="text-amber-400 font-medium">Generate Storyboard</span> above to have Gemini direct your entire song into continuous 4.0–5.5s shots.
               </div>
             ) : (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
