@@ -898,9 +898,10 @@ export const MvStudio: React.FC<MvStudioProps> = ({
   };
 
   const updateDraft = (sceneId: string, patch: Partial<Scene>) => {
+    const savedScene = activeProject?.scenes.find((scene) => scene.id === sceneId);
     setSceneDrafts((prev) => ({
       ...prev,
-      [sceneId]: { ...prev[sceneId], ...patch },
+      [sceneId]: { ...(savedScene || {}), ...prev[sceneId], ...patch },
     }));
   };
 
@@ -911,10 +912,14 @@ export const MvStudio: React.FC<MvStudioProps> = ({
     setSceneBusy((prev) => ({ ...prev, [sceneId]: "saving" }));
     setError(null);
     try {
+      const payload: Record<string, unknown> = { ...draft };
+      if (typeof payload.castArtistIds === "string") {
+        try { payload.castArtistIds = JSON.parse(payload.castArtistIds); } catch { payload.castArtistIds = []; }
+      }
       const res = await fetch(`/api/scenes/${sceneId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(draft),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to save scene.");
