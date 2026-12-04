@@ -2220,16 +2220,18 @@ Use the user's Visual Concept when it is non-empty. If it is blank, invent a dis
 HARD BANS
 Never use or paraphrase these tired AI-video clichés: "dimly lit urban alley", "wet cobblestones", "neon lights", "contemplative expression", "standing in the dim light", "static position", or "gently swaying". Also avoid generic rain-soaked streets, anonymous smoke-filled rooms, random city skylines, empty staring, and vague "cinematic atmosphere" in place of a lyric-specific event.
 
-SHOT VARIETY — REQUIRED
-Aggressively vary consecutive shots. Rotate the supplied framing values Wide, Close-Up, Low Angle, and Tracking, and make their visual scale unmistakable:
-- Wide: monumental wide architectural silhouette, landscape-scale composition, or tiny figure against a consequential environment.
-- Close-Up: extreme macro insert of a lyric-specific object/detail OR tight facial close-up capturing a precise raw emotion.
-- Low Angle: Dutch-angle low hero shot with a forceful physical gesture or consequential action.
-- Tracking: kinetic lateral/low tracking composition with foreground parallax and a clear moving subject.
-Never repeat the same shot scale, composition, setting, lighting setup, or central action in adjacent shots.
+SHOT VARIETY — REQUIRED AND ENFORCED:
+Use all five framing values across the storyboard. Rotate between Wide, Close-Up, Medium Close-Up, Low Angle, and Tracking. Do not use the same framing in adjacent scenes. Make each composition unmistakably different:
+- Wide: environment-scale composition with the artist small in the frame or a strong establishing view.
+- Close-Up: either a tight artist face for lip-sync OR a lyric-specific object/detail insert for B-roll.
+- Medium Close-Up: one artist from upper chest upward, face and mouth clearly readable for lip-sync.
+- Low Angle: forceful low-hero perspective with a distinct physical gesture or action.
+- Tracking: kinetic lateral or forward-moving composition with foreground parallax.
+Never repeat the same shot scale, composition, setting, lighting setup, or central action in adjacent shots. The application validates and corrects adjacent framing repeats.
 
-STRICT LIP-SYNC ELIGIBILITY — OVERRIDES EVERY STYLE DIRECTION ABOVE, INCLUDING PERFORMANCE MODE:
-Set shotType to "lipsync" ONLY when framing is "Close-Up" or "Medium Close-Up", one artist's face fills most of the frame, and the mouth is clearly visible for accurate lip animation. All Wide, full-body, group, backup-singer group, silhouette, Tracking, and over-the-shoulder shots MUST be shotType "broll". A performance scene is NOT automatically a lipsync scene. When uncertain, choose "broll". Never assign lipsync to a shot where the face is small, obscured, profile-distant, or shared with multiple people.
+LIP-SYNC SHOTS — REQUIRED WHEN VOCALS ARE PRESENT:
+For narrative, performance, hype, and retro videos, make approximately one out of every three eligible vocal scenes a lip-sync performance, prioritizing chorus, hook, and emotionally important lyric moments. Visualizer videos should use mostly B-roll, with 1–2 lip-sync shots at peak chorus moments. Instrumental scenes must be B-roll.
+A lip-sync scene MUST use Close-Up or Medium Close-Up, show exactly one assigned lead/featured artist's face prominently, and keep the mouth unobstructed and clearly visible for accurate lip animation. Assign that artist's castArtistId. Do not label wide, full-body, group, silhouette, tracking, or over-the-shoulder compositions as lip-sync. For B-roll, use a meaningful lyric-specific object, location, action, or environmental metaphor rather than another generic performance angle.
 
 MOTIVATED LIGHT AND CAMERA
 Choose lighting that dramatizes the actual lyric: headlights cutting through dust or smoke, sodium-vapor amber against cold steel blue, harsh direct flash, welding sparks, dashboard glow, hard noon sun, projector flicker, sunrise edge light, or another motivated source. Do not use neon.
@@ -2335,6 +2337,7 @@ Return the exact JSON schema requested. Do not add keys, markdown, commentary, o
       (max, scene) => Math.max(max, scene.orderIndex), -1
     ) + 1;
     let cursor = rangeStart;
+    let previousFraming: string | null = null;
     for (let i = 0; i < rawScenes.length; i++) {
       const item = rawScenes[i];
       const plannedWindow = allShotWindows[i];
@@ -2344,22 +2347,41 @@ Return the exact JSON schema requested. Do not add keys, markdown, commentary, o
       const endSec = Number((plannedWindow?.endSec ?? (startSec + fallbackDuration)).toFixed(2));
       cursor = endSec;
 
-      const framing = String(item.framing || DIRECTOR_FRAMINGS[i % DIRECTOR_FRAMINGS.length]);
-      const framingText = framing.toLowerCase();
-      const imagePromptText = String(item.imagePrompt || "").toLowerCase();
-      const excludedComposition = /(wide|full[- ]?body|group|over[- ]the[- ]shoulder|tracking|silhouette|establishing)/i.test(`${framingText} ${imagePromptText}`);
-      const closeFaceComposition = /(close[- ]?up|medium close)/i.test(framingText) &&
-        /(face|facial).{0,60}(fills|filling|dominates|occupies)|(fills|filling|dominates|occupies).{0,60}(frame|screen)|mouth.{0,35}(clearly visible|visible in frame)/i.test(imagePromptText);
-      const shotType = item.shotType === "lipsync" && closeFaceComposition && !excludedComposition ? "lipsync" : "broll";
-      const assignedCastIds = Array.isArray(item.castArtistIds)
+      const lyricForShot = String(plannedWindow?.lyricSegment || item.lyricSegment || "").trim();
+      const isInstrumental = !lyricForShot || /^(instrumental performance|instrumental)$/i.test(lyricForShot);
+      const forcedVocalLipSync = nextVideoType !== "visualizer" && !isInstrumental &&
+        castProfiles.length > 0 && i % 3 === 1;
+      const modelAssignedCastIds = Array.isArray(item.castArtistIds)
         ? item.castArtistIds.filter((artistId) => castProfiles.some((cast: any) => cast.artistId === artistId)).slice(0, 4)
-        : (castProfiles[0] ? [castProfiles[0].artistId] : []);
+        : [];
+      const assignedCastIds = modelAssignedCastIds.length > 0
+        ? modelAssignedCastIds
+        : ((item.shotType === "lipsync" || forcedVocalLipSync) && castProfiles[0]
+          ? [castProfiles[0].artistId]
+          : []);
+      const hasAssignedArtist = assignedCastIds.length > 0;
+      const requestedLipSync = (item.shotType === "lipsync" || forcedVocalLipSync) &&
+        hasAssignedArtist && !isInstrumental;
+      const rawFraming = String(item.framing || "");
+      const lipSyncFramings = ["Close-Up", "Medium Close-Up"];
+      const brollFramings = ["Wide", "Low Angle", "Tracking", "Close-Up"];
+      const framingOptions = requestedLipSync ? lipSyncFramings : brollFramings;
+      let framing = framingOptions.includes(rawFraming) ? rawFraming : framingOptions[i % framingOptions.length];
+      if (framing === previousFraming) {
+        framing = framingOptions.find((candidate) => candidate !== previousFraming) || framing;
+      }
+      previousFraming = framing;
+      const shotType = requestedLipSync && lipSyncFramings.includes(framing) ? "lipsync" : "broll";
       const enforcedCastLock = assignedCastIds.map((artistId) => {
         const cast: any = castProfiles.find((entry: any) => entry.artistId === artistId);
         return cast ? cast.name + " (" + cast.role + "); physical description: " + cast.physicalDescription +
           "; exact outfit lock: " + cast.outfitLock : "";
       }).filter(Boolean).join(" | ");
-      const enforcedImagePrompt = String(item.imagePrompt || "").trim() +
+      const lipSyncCompositionLock = shotType === "lipsync"
+        ? " LIP-SYNC COMPOSITION LOCK — single assigned artist only, tight face-dominant " + framing +
+          ", face turned visibly toward camera, unobstructed mouth clearly visible, lips fully inside frame, no group members, no wide/full-body composition. This close facial composition overrides any conflicting composition wording above."
+        : "";
+      const enforcedImagePrompt = String(item.imagePrompt || "").trim() + lipSyncCompositionLock +
         (enforcedCastLock ? " CAST IDENTITY AND WARDROBE LOCK — " + enforcedCastLock +
           ". Keep each named artist's face, hair, body, and outfit distinct and unchanged; never swap identities or wardrobe." : "");
       const motionText = String(item.motionPrompt || "").trim();
