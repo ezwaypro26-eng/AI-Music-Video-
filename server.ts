@@ -801,7 +801,8 @@ app.get("/api/capabilities", async (_req: Request, res: Response) => {
   }
   res.json({
     modalLipsyncConfigured: Boolean(getModalLipsyncConfig()),
-    modalVideoConfigured: Boolean(getModalLtxConfig()),\n    agnesVideoConfigured: Boolean(getAgnesVideoConfig()),
+    modalVideoConfigured: Boolean(getModalLtxConfig()),
+    agnesVideoConfigured: Boolean(getAgnesVideoConfig()),
     modalFluxConfigured: Boolean(getModalFluxConfig()),
     modalDemucsConfigured: Boolean(getModalDemucsConfig()),
     modalWhisperConfigured: Boolean(getModalWhisperConfig()),
@@ -2986,8 +2987,8 @@ app.post("/api/projects/:id/render", async (req: Request, res: Response) => {
 
     const readyScenes = project.scenes;
     if (project.audioPath) await restorePublicAssetFromSupabase(project.audioPath);
-    if (!getModalLtxConfig()) {
-      res.status(400).json({ error: "LTX text-to-video is not connected. Configure MODAL_LTX_URL and MODAL_LTX_API_TOKEN in Render." });
+    if (!getAgnesVideoConfig() && !getModalLtxConfig()) {
+      res.status(400).json({ error: "Video generation is not connected. Configure AGNES_API_KEY or the existing MODAL_LTX_URL and MODAL_LTX_API_TOKEN in Render." });
       return;
     }
 
