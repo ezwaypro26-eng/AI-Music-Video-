@@ -486,6 +486,25 @@ async function restorePublicAssetFromSupabase(publicPath: string | null | undefi
   fs.writeFileSync(fullPath, bytes);
   return true;
 }
+async function deleteNocturneStorageObjects(objectPaths: string[]): Promise<void> {
+  const prefixes = [...new Set(objectPaths.map((value) => getPublicAssetObjectPath(value)).filter((value): value is string => Boolean(value)))];
+  if (!prefixes.length) return;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (!key) throw new Error("SUPABASE_SERVICE_ROLE_KEY is not configured on Render.");
+  const response = await fetch(`${NOCTURNE_SUPABASE_URL}/storage/v1/object/${NOCTURNE_MEDIA_BUCKET}`, {
+    method: "DELETE",
+    headers: {
+      ...(key.startsWith("sb_") ? { apikey: key } : { apikey: key, authorization: `Bearer ${key}` }),
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ prefixes }),
+  });
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error(`Supabase project media cleanup failed (${response.status}): ${detail.slice(0, 400)}`);
+  }
+}
+
 function getAssetContentType(filePath: string): string {
   const ext = path.extname(filePath).toLowerCase();
   return ({
@@ -1386,6 +1405,61 @@ app.patch("/api/projects/:id", async (req: Request, res: Response) => {
   } catch (err) {
     console.error("PATCH /api/projects/:id failed:", err);
     res.status(500).json({ error: "Failed to update project." });
+  }
+});
+
+app.post("/api/projects/reset", async (_req: Request, res: Response) => {
+  try {
+    const existingProjects = await prisma.project.findMany({
+      include: { scenes: true },
+    });
+    if (!existingProjects.length) {
+      res.json({ ok: true, deletedProjectIds: [], deletedCount: 0 });
+      return;
+    }
+
+    const storagePaths: string[] = [];
+    for (const project of existingProjects) {
+      storagePaths.push(`/projects/${project.id}`);
+      storagePaths.push(project.audioPath || "");
+      storagePaths.push(project.vocalStemPath || "");
+      storagePaths.push(project.finalVideoPath || "");
+      for (const scene of project.scenes) {
+        storagePaths.push(scene.imagePath || "");
+        storagePaths.push(scene.videoPath || "");
+      }
+    }
+
+    await prisma.project.deleteMany({});
+    for (const project of existingProjects) {
+      deletePublicAsset(project.audioPath);
+      deletePublicAsset(project.vocalStemPath);
+      deletePublicAsset(project.finalVideoPath);
+      for (const scene of project.scenes) {
+        deletePublicAsset(scene.imagePath);
+        deletePublicAsset(scene.videoPath);
+      }
+      fs.rmSync(path.join(PROJECTS_DIR, project.id), { recursive: true, force: true });
+    }
+
+    let storageCleanupWarning: string | null = null;
+    try {
+      await deleteNocturneStorageObjects(storagePaths);
+    } catch (storageError) {
+      storageCleanupWarning = storageError instanceof Error ? storageError.message : "Cloud media cleanup could not be completed.";
+      console.error("POST /api/projects/reset storage cleanup warning:", storageError);
+    }
+
+    res.json({
+      ok: true,
+      deletedProjectIds: existingProjects.map((project) => project.id),
+      deletedCount: existingProjects.length,
+      artistLockerPreserved: true,
+      storageCleanupWarning,
+    });
+  } catch (err) {
+    console.error("POST /api/projects/reset failed:", err);
+    res.status(500).json({ error: "Failed to reset MV Studio projects. No Artist Locker characters were deleted." });
   }
 });
 
