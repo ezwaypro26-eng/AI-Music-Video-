@@ -38,7 +38,6 @@ interface MvStudioProps {
   characters: Character[];
   loading: boolean;
   audioModelsConfigured: boolean;
-  geminiConfigured: boolean;
   openaiConfigured: boolean;
   activeProjectId: string | null;
   newProjectOpen: boolean;
@@ -176,7 +175,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
   characters,
   loading,
   audioModelsConfigured,
-  geminiConfigured,
+  openaiConfigured,
   activeProjectId,
   newProjectOpen,
   preselectedCharacterId,
@@ -801,8 +800,8 @@ export const MvStudio: React.FC<MvStudioProps> = ({
       MUSIC_VIDEO_TYPES.find((t) => t.id === videoType)?.label || "Narrative + Performance";
     setProcessingStage(
       scopeMode === "section"
-        ? `Gemini AI Director (${activeTypeLabel}) is directing ${formatTimecode(sectionStartSec)}–${formatTimecode(clampedSectionEndSec)} in consecutive 4.0–5.5s shots...`
-        : `Gemini AI Director (${activeTypeLabel}) is breaking your full song into consecutive 4.0–5.5s shots...`
+        ? `OpenAI GPT-4o AI Director (${activeTypeLabel}) is directing ${formatTimecode(sectionStartSec)}–${formatTimecode(clampedSectionEndSec)} in consecutive 4.0–5.5s shots...`
+        : `OpenAI GPT-4o AI Director (${activeTypeLabel}) is breaking your full song into consecutive 4.0–5.5s shots...`
     );
 
     try {
@@ -829,8 +828,8 @@ export const MvStudio: React.FC<MvStudioProps> = ({
       onProjectUpdated(data.project);
       setStatusNotice(
         scopeMode === "section"
-          ? `Gemini 2.5 Flash (${activeTypeLabel}) created ${data.project.scenes.length} shots for ${formatTimecode(sectionStartSec)} – ${formatTimecode(clampedSectionEndSec)}.`
-          : `Gemini 2.5 Flash (${activeTypeLabel}) created ${data.project.scenes.length} continuous shots across the full track.`
+          ? `GPT-4o (${activeTypeLabel}) created ${data.project.scenes.length} shots for ${formatTimecode(sectionStartSec)} – ${formatTimecode(clampedSectionEndSec)}.`
+          : `GPT-4o (${activeTypeLabel}) created ${data.project.scenes.length} continuous shots across the full track.`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to generate storyboard.");
@@ -2036,9 +2035,9 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
                   </p>
                 </div>
 
-                {!geminiConfigured && (
+                {!openaiConfigured && (
                   <span className="text-xs text-amber-300/90 shrink-0">
-                    Add <span className="font-mono">GEMINI_API_KEY</span> in Render Secrets for Gemini AI Director
+                    Add <span className="font-mono">OPENAI_API_KEY</span> in Render Secrets for OpenAI GPT-4o
                   </span>
                 )}
               </div>
@@ -2341,7 +2340,7 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
 
             {activeProject.scenes.length === 0 ? (
               <div className="rounded-2xl bg-[#111114] border border-zinc-800/80 p-10 text-center text-sm text-zinc-400">
-                No scenes yet. Tap <span className="text-amber-400 font-medium">Generate Storyboard</span> above to have Gemini direct your entire song into continuous 4.0–5.5s shots.
+                No scenes yet. Tap <span className="text-amber-400 font-medium">Generate Storyboard</span> above to have OpenAI direct your entire song into continuous 4.0–5.5s shots.
               </div>
             ) : (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">

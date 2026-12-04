@@ -212,7 +212,6 @@ export default function App() {
             characters={characters}
             loading={loadingProjects}
             audioModelsConfigured={capabilitiesLoaded ? capabilities.modalWhisperConfigured && capabilities.modalDemucsConfigured : true}
-            geminiConfigured={capabilitiesLoaded ? capabilities.geminiConfigured : true}
             openaiConfigured={capabilitiesLoaded ? capabilities.openaiConfigured : true}
             activeProjectId={activeProjectId}
             newProjectOpen={newProjectOpen}
