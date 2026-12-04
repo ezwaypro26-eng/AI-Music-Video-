@@ -1655,22 +1655,32 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
                   </button>
 
                   {confirmDeleteProj ? (
-                    <button
-                      type="button"
-                      onClick={handleDeleteProject}
-                      className="min-h-[44px] px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-sm font-semibold transition-colors"
-                    >
-                      Confirm Delete
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs text-red-300">Delete “{activeProject.title}” and all its scenes, images, and generated video?</span>
+                      <button
+                        type="button"
+                        onClick={handleDeleteProject}
+                        className="min-h-[44px] px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-sm font-semibold transition-colors"
+                      >
+                        Confirm Delete
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteProj(false)}
+                        className="min-h-[44px] px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-sm font-medium transition-colors"
+                      >
+                        Cancel
+                      </button>
+                    </div>
                   ) : (
                     <button
                       type="button"
                       aria-label="Delete project"
-                      title="Delete project"
                       onClick={() => setConfirmDeleteProj(true)}
-                      className="min-h-[44px] min-w-[44px] rounded-xl bg-zinc-950 hover:bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-red-400 transition-colors flex items-center justify-center"
+                      className="min-h-[44px] px-3.5 py-2 rounded-xl bg-zinc-950 hover:bg-red-950/40 border border-zinc-800 hover:border-red-800 text-zinc-300 hover:text-red-300 text-sm font-medium transition-colors flex items-center justify-center gap-2"
                     >
                       <Trash2 className="w-4 h-4" />
+                      <span>Delete Project</span>
                     </button>
                   )}
                 </div>
