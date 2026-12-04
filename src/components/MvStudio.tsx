@@ -268,6 +268,8 @@ export const MvStudio: React.FC<MvStudioProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [confirmDeleteProj, setConfirmDeleteProj] = useState(false);
+  const [confirmResetAll, setConfirmResetAll] = useState(false);
+  const [resettingProjects, setResettingProjects] = useState(false);
   const [confirmSectionStoryboard, setConfirmSectionStoryboard] = useState(false);
 
   const analyzeAudioInputRef = useRef<HTMLInputElement | null>(null);
@@ -1115,6 +1117,28 @@ export const MvStudio: React.FC<MvStudioProps> = ({
     }
   };
 
+  const handleResetAllProjects = async () => {
+    setResettingProjects(true);
+    setError(null);
+    setStatusNotice(null);
+    try {
+      const res = await fetch("/api/projects/reset", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to reset MV Studio projects.");
+      for (const id of (data.deletedProjectIds || []) as string[]) onProjectDeleted(id);
+      setConfirmResetAll(false);
+      setConfirmDeleteProj(false);
+      setStatusNotice(`Fresh start ready. Deleted ${data.deletedCount || 0} projects. Artist Locker and its images were preserved.`);
+      if (data.storageCleanupWarning) {
+        setError("Projects were cleared, but some cloud media files could not be removed. " + data.storageCleanupWarning);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to reset MV Studio projects.");
+    } finally {
+      setResettingProjects(false);
+    }
+  };
+
   const handleDeleteProject = async () => {
     if (!activeProject) return;
     try {
@@ -1156,6 +1180,35 @@ export const MvStudio: React.FC<MvStudioProps> = ({
             </select>
           )}
 
+          {confirmResetAll ? (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-red-800/70 bg-red-950/30 p-2">
+              <span className="max-w-sm text-xs text-red-200">Delete every MV Studio project, storyboard, scene, and generated media? Artist Locker portraits will be kept.</span>
+              <button
+                type="button"
+                onClick={() => void handleResetAllProjects()}
+                disabled={resettingProjects}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-60 text-white text-sm font-semibold"
+              >
+                {resettingProjects ? "Resetting…" : "Confirm Fresh Start"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmResetAll(false)}
+                disabled={resettingProjects}
+                className="min-h-[44px] px-4 py-2 rounded-xl border border-zinc-700 bg-zinc-900 text-zinc-200 text-sm font-medium"
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmResetAll(true)}
+              className="min-h-[44px] px-4 py-2.5 rounded-xl border border-red-900/70 bg-red-950/20 hover:bg-red-950/50 text-red-200 text-sm font-semibold whitespace-nowrap"
+            >
+              Reset Studio
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onToggleNewProject(!newProjectOpen)}
