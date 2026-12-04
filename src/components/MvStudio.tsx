@@ -233,8 +233,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
   const [castDraft, setCastDraft] = useState<CastDraftEntry[]>([]);
   const [castPickerId, setCastPickerId] = useState("");
 
-  // Keep the saved project cast as the source of truth if a transient UI refresh
-  // clears the local draft while a project update is in flight.
+  // Cast changes are held in this draft and persisted automatically.
   const effectiveCastDraft = castDraft;
   const [rawLyrics, setRawLyrics] = useState("");
   const [secPerScene, setSecPerScene] = useState(4);
@@ -814,7 +813,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
           aspectRatio,
           videoType,
           rawLyrics,
-          characterId: castDraft[0]?.artistId || characterId || null,
+          characterId: castDraft[0]?.artistId || null,
           castMembers: castDraft.map((entry, index) => ({ ...entry, sortOrder: index + 1 })),
           visualStyle,
           workflowSettings: JSON.stringify({ scopeMode, sectionStartSec, sectionEndSec, secPerScene, renderQualityMode }),
@@ -1528,7 +1527,7 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
           <div className="rounded-xl border border-emerald-800/50 bg-emerald-950/20 px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
             <div><p className="text-sm font-semibold text-emerald-200">Project autosave is on</p><p className="text-xs text-zinc-400">Each step's settings, lyrics, cast, and scene edits are saved to this project as you work.</p></div>
             <span className={"text-xs font-semibold " + (autoSaveState === "error" ? "text-red-300" : autoSaveState === "saving" ? "text-amber-300" : "text-emerald-300")}>
-              {autoSaveState === "saving" ? "Saving changes…" : autoSaveState === "error" ? "Autosave needs attention" : "All changes saved"}
+              {autoSaveState === "saving" || Object.values(sceneBusy).includes("saving") ? "Saving changes…" : autoSaveState === "error" ? "Autosave needs attention" : "All changes saved"}
             </span>
           </div>
 
