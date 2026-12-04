@@ -2605,7 +2605,7 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
                   <span>Render Final Music Video</span>
                 </h2>
                 <p className="text-xs sm:text-sm text-zinc-400 mt-0.5 tabular-nums">
-                  {activeProject.scenes.length} storyboard scenes ready for Agnes Video 2.5 Flash
+                  {activeProject.scenes.length} storyboard scenes — each scene image is animated into video
                   <span aria-hidden="true"> · </span>
                   {activeProject.scenes.filter((s) => s.shotType === "lipsync").length} performance-framed shots
                   <span aria-hidden="true"> · </span>
