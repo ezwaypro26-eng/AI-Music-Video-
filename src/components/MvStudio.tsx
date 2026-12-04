@@ -198,6 +198,8 @@ export const MvStudio: React.FC<MvStudioProps> = ({
     });
   }, [projects]);
   const activeProject = projects.find((p) => p.id === activeProjectId) || uniqueProjects[0] || null;
+  const activeProjectRef = useRef<Project | null>(activeProject);
+  activeProjectRef.current = activeProject;
 
   // New project form state
   const [newTitle, setNewTitle] = useState("");
@@ -419,7 +421,10 @@ export const MvStudio: React.FC<MvStudioProps> = ({
         });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Project autosave failed.");
-        onProjectUpdated(data.project);
+        const latestProject = activeProjectRef.current;
+        onProjectUpdated(latestProject?.id === data.project.id
+          ? { ...data.project, scenes: latestProject.scenes }
+          : data.project);
         setAutoSaveState("saved");
       }).catch((saveError) => {
         setAutoSaveState("error");
@@ -456,9 +461,12 @@ export const MvStudio: React.FC<MvStudioProps> = ({
           if (!response.ok) throw new Error(data.error || "Scene autosave failed.");
           saved[scene.id] = data.scene;
         }));
+        const latestProject = activeProjectRef.current?.id === activeProject.id
+          ? activeProjectRef.current
+          : activeProject;
         onProjectUpdated({
-          ...activeProject,
-          scenes: activeProject.scenes.map((scene) => saved[scene.id] || scene),
+          ...latestProject,
+          scenes: latestProject.scenes.map((scene) => saved[scene.id] || scene),
         });
       } catch (saveError) {
         setError(saveError instanceof Error ? saveError.message : "Scene autosave failed.");
@@ -757,7 +765,10 @@ export const MvStudio: React.FC<MvStudioProps> = ({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to save project.");
-      onProjectUpdated(data.project);
+      const latestProject = activeProjectRef.current;
+      onProjectUpdated(latestProject?.id === data.project.id
+        ? { ...data.project, scenes: latestProject.scenes }
+        : data.project);
       setStatusNotice("Project details saved.");
       return true;
     } catch (err) {
@@ -959,7 +970,10 @@ export const MvStudio: React.FC<MvStudioProps> = ({
         if (!response.ok) throw new Error(data.error || "Could not save a scene before continuing.");
         nextScenes = nextScenes.map((item) => item.id === scene.id ? data.scene : item);
       }
-      onProjectUpdated({ ...activeProject, scenes: nextScenes });
+      const latestProject = activeProjectRef.current?.id === activeProject.id
+        ? activeProjectRef.current
+        : activeProject;
+      onProjectUpdated({ ...latestProject, scenes: nextScenes });
       return true;
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Could not save scene changes before continuing.");
@@ -1549,7 +1563,7 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
               {
                 id: "step-keyframes",
                 num: "03",
-                label: "LTX Scenes",
+                label: "Scene Settings",
                 done: activeProject.scenes.length > 0,
               },
               {
@@ -2314,7 +2328,7 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
           </div>
 
           {/* STEP 03: Storyboard scenes for direct text-to-video rendering */}
-          <section id="step-keyframes" className="space-y-5 scroll-mt-6">
+          <section id="step-keyframes" className="rounded-2xl bg-[#111114] border border-zinc-800/90 p-5 sm:p-6 space-y-5 scroll-mt-6">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-zinc-800/80 pb-4">
               <div>
                 <span className="font-mono text-xs text-amber-400">STEP 03</span>
@@ -2391,6 +2405,7 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
                           </div>
 
                           <div className="flex items-center gap-2">
+                            <span className="hidden sm:inline text-[10px] text-emerald-300/80">Auto-save on</span>
                             <button
                               type="button"
                               onClick={() => handleSaveScene(scene.id)}
