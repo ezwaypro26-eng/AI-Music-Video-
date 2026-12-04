@@ -636,6 +636,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
     setError(null);
     setStatusNotice(null);
     setSavingMeta(true);
+    setOperationStartedAt(Date.now());
     try {
       const res = await fetch(`/api/projects/${activeProject.id}`, {
         method: "PATCH",
@@ -659,6 +660,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
       setError(err instanceof Error ? err.message : "Failed to save project.");
     } finally {
       setSavingMeta(false);
+      setOperationStartedAt(null);
     }
   };
 
@@ -882,6 +884,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
     if (!activeProject || !file) return;
     setError(null);
     setSceneBusy((prev) => ({ ...prev, [sceneId]: "uploading" }));
+    setOperationStartedAt(Date.now());
     try {
       const formData = new FormData();
       formData.append("photo", file);
@@ -903,6 +906,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
         delete copy[sceneId];
         return copy;
       });
+      setOperationStartedAt(null);
     }
   };
 
