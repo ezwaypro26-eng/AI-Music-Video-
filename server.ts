@@ -3210,20 +3210,22 @@ app.use((err: unknown, _req: Request, res: Response, next: (error?: unknown) => 
 // ---------- Vite Dev Middleware or Static Prod Serving ----------
 async function startServer() {
   if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required. Configure the Nocturne Supabase PostgreSQL connection in Render.");
+  // Apply version-controlled Prisma migrations before the API connects or serves traffic.
+  // A failed migration stops startup instead of allowing a partially updated app to run.
+  const migration = await execFileAsync("npx", ["prisma", "migrate", "deploy"], {
+    cwd: ROOT_DIR,
+    env: process.env,
+    maxBuffer: 10 * 1024 * 1024,
+  });
+  if (migration.stdout.trim()) console.log(migration.stdout.trim());
+  if (migration.stderr.trim()) console.log(migration.stderr.trim());
+
   await prisma.$connect();
   const databaseContext = await prisma.$queryRaw<Array<{ schema: string }>>`SELECT current_schema() AS schema`;
   if (databaseContext[0]?.schema !== "nocturne") {
     throw new Error(`Nocturne database connection resolved to schema ${databaseContext[0]?.schema || "unknown"}, not nocturne. Refusing to start.`);
   }
-
-  // Keep the additive Project settings column in sync before serving API requests.
-  // Render currently starts server.ts directly, so package.json's db:push start
-  // script can be bypassed. This idempotent migration touches only Nocturne's
-  // own schema and never alters the existing EZCopyRight tables.
-  await prisma.$executeRawUnsafe(
-    `ALTER TABLE "nocturne"."Project" ADD COLUMN IF NOT EXISTS "workflowSettings" TEXT NOT NULL DEFAULT '{}'`
-  );
-  console.log("Nocturne database schema is up to date.");
+  console.log("Nocturne Prisma migrations applied successfully.");
   console.log("Nocturne connected to its isolated Supabase PostgreSQL schema.");
 
   const httpServer = http.createServer(app);
