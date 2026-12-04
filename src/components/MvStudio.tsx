@@ -176,6 +176,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
   characters,
   loading,
   audioModelsConfigured,
+  geminiConfigured,
   openaiConfigured,
   activeProjectId,
   newProjectOpen,
