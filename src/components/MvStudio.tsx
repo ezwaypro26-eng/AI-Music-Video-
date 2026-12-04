@@ -481,22 +481,12 @@ export const MvStudio: React.FC<MvStudioProps> = ({
     return () => window.clearTimeout(timer);
   }, [activeProject?.id, activeProject?.scenes, hydratedProjectId, sceneDrafts, onProjectUpdated]);
 
-  // Reset audio metadata / section defaults when switching to a different project
+  // Reset only transient playback metadata when switching projects.
+  // Coverage and render settings are restored from the saved workflowSettings above.
   useEffect(() => {
     setSongDurationSec(null);
     setPlayheadSec(0);
     if (!activeProject) {
-      setScopeMode("full");
-      setSectionStartSec(0);
-      setSectionEndSec(30);
-      return;
-    }
-    const scenes = activeProject.scenes || [];
-    if (scenes.length > 0 && Number(scenes[0].startSec) >= 2) {
-      setScopeMode("section");
-      setSectionStartSec(Number(scenes[0].startSec));
-      setSectionEndSec(Number(scenes[scenes.length - 1].endSec));
-    } else {
       setScopeMode("full");
       setSectionStartSec(0);
       setSectionEndSec(30);
