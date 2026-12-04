@@ -9,6 +9,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import multer from "multer";
 import { PrismaClient } from "@prisma/client";
+import { GoogleGenAI } from "@google/genai";
 import OpenAI from "openai";
 import { getVideoStyle, normalizeVideoStyle } from "./src/lib/videoStyles";
 
@@ -382,6 +383,12 @@ async function getStoryboardImageReference(
   return { url: await createNocturneSignedUrl(objectPath, 3600) };
 }
 
+
+function getGeminiKey(): string | null {
+  const key = process.env.GEMINI_API_KEY?.trim();
+  if (!key || key === "MY_GEMINI_API_KEY") return null;
+  return key;
+}
 
 function getOpenAiKey(): string | null {
   const key = process.env.OPENAI_API_KEY?.trim();
