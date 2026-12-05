@@ -34,8 +34,8 @@ image = (
         "cd /opt/LTX-2 && uv sync --no-dev",
     )
     # Modal imports this module in its own Python runtime before the
-    # project .venv is invoked. Install FastAPI in that runtime as well.
-    .pip_install("fastapi")
+    # project .venv is invoked. Install the web and model download dependencies there.
+    .pip_install("fastapi", "huggingface_hub")
     .env({
         "HF_HOME": str(CACHE_DIR / "hf"),
         "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
