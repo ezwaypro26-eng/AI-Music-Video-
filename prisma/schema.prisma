@@ -62,6 +62,8 @@ model Scene {
   videoPath    String?
   agnesVideoId String?
   agnesInputHash String?
+  ltxCallId String?
+  ltxInputHash String?
   status       String   @default("pending")
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt

@@ -92,26 +92,42 @@ function getModalLipsyncConfig(): { url: string; token: string } | null {
 }
 
 async function runLtxA2VidWithModal(
-  imagePath: string, audioPath: string, prompt: string, aspectRatio: string, outputPath: string, shot: number
+  imagePath: string, audioPath: string, prompt: string, aspectRatio: string, outputPath: string, shot: number,
+  scene: { id: string; ltxCallId: string | null; ltxInputHash: string | null }, report: (label: string) => void
 ): Promise<void> {
   const cfg = getModalLipsyncConfig();
   if (!cfg) throw new Error("LTX-2.5 A2Vid is not connected. Configure MODAL_LTX_A2V_URL and MODAL_LTX_A2V_API_TOKEN in Render.");
   if (!fs.existsSync(imagePath) || !fs.existsSync(audioPath)) throw new Error(`LTX A2Vid is missing the reference image or vocal slice for Shot ${shot}.`);
-  const submitted = await fetch(`${cfg.url}/submit`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${cfg.token}`, "content-type": "application/json" },
-    body: JSON.stringify({
-      image_base64: fs.readFileSync(imagePath).toString("base64"),
-      audio_base64: fs.readFileSync(audioPath).toString("base64"),
-      prompt, aspect_ratio: aspectRatio, seed: 4200 + shot,
-    }),
+  const body = JSON.stringify({
+    image_base64: fs.readFileSync(imagePath).toString("base64"),
+    audio_base64: fs.readFileSync(audioPath).toString("base64"),
+    prompt, aspect_ratio: aspectRatio, seed: 4200 + shot,
   });
-  if (!submitted.ok) throw new Error(`LTX A2Vid submit failed for Shot ${shot}: ${(await submitted.text()).slice(0, 600)}`);
-  const { call_id } = await submitted.json() as { call_id?: string };
-  if (!call_id) throw new Error("LTX A2Vid did not return a generation job ID.");
+  const inputHash = crypto.createHash("sha256").update(cfg.url).update(body).digest("hex");
+  let callId = scene.ltxInputHash === inputHash ? scene.ltxCallId : null;
+  if (!callId) {
+    report("Submitting the storyboard frame and vocal segment to LTX…");
+    const submitted = await fetch(`${cfg.url}/submit`, {
+      method: "POST",
+      signal: AbortSignal.timeout(30_000),
+      headers: { authorization: `Bearer ${cfg.token}`, "content-type": "application/json" },
+      body,
+    }).catch(() => { throw new Error(`Modal did not confirm the submission for Shot ${shot}. Check Modal before retrying.`); });
+    if (!submitted.ok) throw new Error(`LTX lip-sync submission failed for Shot ${shot} (${submitted.status}).`);
+    const { call_id } = await submitted.json() as { call_id?: string };
+    if (!call_id) throw new Error("LTX did not return a job ID. Check Modal before retrying.");
+    callId = call_id;
+    await prisma.scene.update({ where: { id: scene.id }, data: { ltxCallId: callId, ltxInputHash: inputHash } });
+    report("Modal accepted the clip. Waiting for LTX lip-sync…");
+  } else {
+    report("Resuming the lip-sync clip already accepted by Modal…");
+  }
   const deadline = Date.now() + 55 * 60 * 1000;
   while (Date.now() < deadline) {
-    const response = await fetch(`${cfg.url}/result/${encodeURIComponent(call_id)}`, { headers: { authorization: `Bearer ${cfg.token}` } });
+    const response = await fetch(`${cfg.url}/result/${encodeURIComponent(callId)}`, {
+      headers: { authorization: `Bearer ${cfg.token}` },
+      signal: AbortSignal.timeout(90_000),
+    }).catch(() => { throw new Error(`Modal status is unavailable for Shot ${shot}. Retry Render to resume the clip.`); });
     if (!response.ok) throw new Error(`LTX A2Vid failed for Shot ${shot}: ${(await response.text()).slice(0, 700)}`);
     if ((response.headers.get("content-type") || "").includes("video/mp4")) {
       const bytes = Buffer.from(await response.arrayBuffer());
@@ -120,10 +136,17 @@ async function runLtxA2VidWithModal(
       return;
     }
     const status = await response.json() as { status?: string; detail?: string };
-    if (status.status === "failed") throw new Error(status.detail || `LTX A2Vid failed for Shot ${shot}.`);
+    if (status.status === "failed") {
+      await prisma.scene.updateMany({
+        where: { id: scene.id, ltxCallId: callId },
+        data: { ltxCallId: null, ltxInputHash: null },
+      });
+      console.error(`LTX lip-sync failed for Shot ${shot}:`, status.detail);
+      throw new Error(`LTX lip-sync failed for Shot ${shot}. See the Modal worker log for the cause.`);
+    }
     await new Promise(resolve => setTimeout(resolve, 5000));
   }
-  throw new Error(`LTX A2Vid timed out for Shot ${shot}. Check the Modal app logs.`);
+  throw new Error(`LTX A2Vid timed out for Shot ${shot}. Retry Render to resume the accepted clip.`);
 }
 
 function getModalLtxConfig(): { url: string; token: string } | null {
@@ -2827,9 +2850,6 @@ async function runRenderPipeline(
     if (readyScenes.length === 0) {
       throw new Error("Add at least one storyboard scene before rendering.");
     }
-    if (!getAgnesVideoConfig()) {
-      throw new Error("Storyboard image-to-video rendering requires AGNES_API_KEY. Text-only LTX rendering is intentionally not used because it would ignore your storyboard images.");
-    }
     const missingStoryboardImages = await getMissingProjectKeyframes(readyScenes);
     if (missingStoryboardImages.length) {
       const missingShots = missingStoryboardImages.map((item) => `Shot ${item.shotNumber}`).join(", ");
@@ -2846,6 +2866,15 @@ async function runRenderPipeline(
       : project.audioPath
       ? path.join(PUBLIC_DIR, project.audioPath.replace(/^\/+/, ""))
       : null;
+
+    let lipSyncAudio = songAbs;
+    if (readyScenes.some((scene) => scene.shotType === "lipsync") && project.vocalStemPath) {
+      await restorePublicAssetFromSupabase(project.vocalStemPath).catch((error) => {
+        console.warn("Could not restore the saved vocal stem:", error);
+      });
+      const vocalStem = getLocalKeyframeAbsolutePath(project.vocalStemPath);
+      if (vocalStem && fs.existsSync(vocalStem)) lipSyncAudio = vocalStem;
+    }
 
     const orderedClipPaths: Array<string | null> = new Array(readyScenes.length).fill(null);
     const CONCURRENCY = 1;
@@ -2874,7 +2903,7 @@ async function runRenderPipeline(
       updateParallelStep();
 
       try {
-        const storyboardImage = await getStoryboardImageReference(s.imagePath, shotNum);
+        const lipSync = s.shotType === "lipsync";
         const stylePreset = getVideoStyle(project.visualStyle);
         const sceneCastIds = (() => {
           try {
@@ -2920,21 +2949,32 @@ async function runRenderPipeline(
           orderIndex: s.orderIndex,
           shotType: s.shotType,
           state: "rendering",
-          label: "Animating the approved storyboard image with Agnes Video 2.5 Flash...",
+          label: lipSync ? "Preparing LTX lip-sync…" : "Preparing Agnes image-to-video…",
         };
-        await generateVideoWithAgnes(
-          prompt,
-          ratioArg,
-          duration,
-          storyboardImage.url,
-          rawClipAbs,
-          s,
-          storyboardImage.version,
-          (label) => {
-            job.currentStep = `Clip ${shotNum}: ${label}`;
-            job.scenes[s.id].label = label;
-          },
-        );
+        const report = (label: string) => {
+          job.currentStep = `Clip ${shotNum}: ${label}`;
+          job.scenes[s.id].label = label;
+        };
+        if (lipSync) {
+          const keyframe = getLocalKeyframeAbsolutePath(s.imagePath);
+          if (!keyframe || !lipSyncAudio) throw new Error(`Shot ${shotNum} needs a storyboard image and project audio for lip-sync.`);
+          const wavPath = path.join(projectDir, `lip-sync-${s.orderIndex}.wav`);
+          try {
+            report("Preparing the matching vocal segment…");
+            await execFileAsync("ffmpeg", [
+              "-y", "-ss", String(s.startSec), "-i", lipSyncAudio, "-t", String(s.endSec - s.startSec),
+              "-vn", "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le", wavPath,
+            ], { timeout: 30_000 });
+            await runLtxA2VidWithModal(keyframe, wavPath,
+              `${prompt} The performer sings or raps in time with the supplied vocals. Keep their mouth visible.`,
+              ratioArg, rawClipAbs, shotNum, s, report);
+          } finally {
+            await fs.promises.rm(wavPath, { force: true });
+          }
+        } else {
+          const storyboardImage = await getStoryboardImageReference(s.imagePath, shotNum);
+          await generateVideoWithAgnes(prompt, ratioArg, duration, storyboardImage.url, rawClipAbs, s, storyboardImage.version, report);
+        }
 
         // Trim/scale downloaded clip to exact (endSec - startSec) at 24fps (1920x1080 or 1080x1920)
         job.scenes[s.id] = {
@@ -2949,7 +2989,7 @@ async function runRenderPipeline(
           "-i",
           rawClipAbs,
           "-vf",
-          `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},fps=${fps},format=yuv420p`,
+          `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},fps=${fps},format=yuv420p${lipSync ? ",tpad=stop_mode=clone:stop_duration=1" : ""}`,
           "-t",
           String(duration),
           "-c:v",
@@ -3088,7 +3128,7 @@ async function runRenderPipeline(
       },
     }), prisma.scene.updateMany({
       where: { projectId: project.id },
-      data: { agnesVideoId: null, agnesInputHash: null },
+      data: { agnesVideoId: null, agnesInputHash: null, ltxCallId: null, ltxInputHash: null },
     })]);
 
     job.status = "completed";
@@ -3162,8 +3202,25 @@ app.post("/api/projects/:id/render", async (req: Request, res: Response) => {
 
     const readyScenes = project.scenes;
     if (project.audioPath) await restorePublicAssetFromSupabase(project.audioPath);
-    if (!getAgnesVideoConfig()) {
-      res.status(400).json({ error: "Storyboard image-to-video rendering requires AGNES_API_KEY. Text-only LTX rendering is not used because it would ignore the storyboard images." });
+    const lipSyncScenes = readyScenes.filter((scene) => scene.shotType === "lipsync");
+    if (lipSyncScenes.length) {
+      if (!getModalLipsyncConfig() || !project.audioPath) {
+        res.status(400).json({ error: !getModalLipsyncConfig()
+          ? "Lip-sync shots require MODAL_LTX_A2V_URL and MODAL_LTX_A2V_API_TOKEN in Render."
+          : "Upload the project song before rendering lip-sync shots." });
+        return;
+      }
+      const invalidTiming = lipSyncScenes.filter((scene) => {
+        const duration = scene.endSec - scene.startSec;
+        return !Number.isFinite(duration) || scene.startSec < 0 || duration < 1 || duration > 12;
+      });
+      if (invalidTiming.length) {
+        res.status(400).json({ error: `Lip-sync shots must be 1–12 seconds long. Check shots ${invalidTiming.map((scene) => scene.orderIndex + 1).join(", ")}.` });
+        return;
+      }
+    }
+    if (lipSyncScenes.length < readyScenes.length && !getAgnesVideoConfig()) {
+      res.status(400).json({ error: "Storyboard B-roll requires AGNES_API_KEY in Render." });
       return;
     }
     const missingStoryboardImages = await getMissingProjectKeyframes(readyScenes);
@@ -3196,7 +3253,7 @@ app.post("/api/projects/:id/render", async (req: Request, res: Response) => {
       totalScenes: readyScenes.length,
       completedScenes: 0,
       currentSceneIndex: readyScenes[0].orderIndex,
-      currentStep: `Starting storyboard image-to-video render for ${readyScenes.length} scenes with Agnes Video 2.5 Flash...`,
+      currentStep: `Starting storyboard image-to-video render for ${readyScenes.length} scenes, one clip at a time…`,
       scenes: sceneMap,
       error: null,
       startedAt: Date.now(),
