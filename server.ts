@@ -207,8 +207,11 @@ async function generateVideoWithAgnes(
   prompt: string,
   aspectRatio: string,
   durationSec: number,
-  referenceImages: string[],
-  targetAbsPath: string
+  storyboardImageUrl: string,
+  targetAbsPath: string,
+  scene: { id: string; agnesVideoId: string | null; agnesInputHash: string | null },
+  imageVersion: string,
+  report: (label: string) => void,
 ): Promise<void> {
   const config = getAgnesVideoConfig();
   if (!config) throw new Error("Agnes Video is not connected. Add AGNES_API_KEY to the AI-Music-Video Render service.");
@@ -219,72 +222,73 @@ async function generateVideoWithAgnes(
 
   // The first image is always the approved storyboard frame. Never silently
   // fall back to text-to-video: without that frame this scene cannot be rendered.
-  const storyboardImage = String(referenceImages[0] || "").trim();
+  const storyboardImage = storyboardImageUrl.trim();
   if (!/^https:\/\//i.test(storyboardImage)) {
     throw new Error("Storyboard image-to-video cannot start: the approved storyboard image URL is missing or invalid. Re-save or upload this scene image and retry.");
   }
-  const safeImages = [
-    storyboardImage,
-    ...referenceImages.slice(1).filter((url) => /^https:\/\//i.test(url)),
-  ].slice(0, 5);
-  const mode = "reference";
   const seconds = String(Math.max(4, Math.min(12, Math.ceil(durationSec))));
   const payload: Record<string, unknown> = {
     model: config.model,
     prompt,
     seconds,
-    mode,
+    mode: "keyframe",
+    first_frame: storyboardImage,
     size: "720P",
     aspect_ratio: aspectRatio,
     n: 1,
   };
-  if (safeImages.length) payload.images = safeImages;
 
-  // Agnes can temporarily reject new jobs when its provider queue is full.
-  // Retry only that explicit response. Never retry after a successful submission:
-  // once Agnes returns a video_id, continue polling that same job instead.
-  const queueRetryDelaysMs = [60_000, 120_000, 240_000];
-  let submitted: { video_id?: string; id?: string; task_id?: string } | null = null;
-  let lastQueueError = "";
-  for (let attempt = 0; attempt <= queueRetryDelaysMs.length; attempt += 1) {
-    await waitForAgnesSubmissionSlot();
-    const submittedResponse = await fetch(`${AGNES_API_BASE}/v1/videos`, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${config.apiKey}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify(payload),
-    });
-    const responseText = await submittedResponse.text();
-    let responseData: any = null;
-    try { responseData = responseText ? JSON.parse(responseText) : null; } catch { /* preserve provider text below */ }
+  const inputHash = crypto.createHash("sha256")
+    .update(JSON.stringify({ ...payload, first_frame: imageVersion }))
+    .digest("hex");
+  let videoId = scene.agnesInputHash === inputHash ? scene.agnesVideoId : null;
+  if (videoId) {
+    report("Resuming the clip already accepted by Agnes…");
+  } else {
+    const queueRetryDelaysMs = [60_000, 120_000, 240_000];
+    for (let attempt = 0; attempt <= queueRetryDelaysMs.length; attempt += 1) {
+      report(`Waiting to submit to Agnes (attempt ${attempt + 1} of 4)…`);
+      await waitForAgnesSubmissionSlot();
+      report("Submitting the approved storyboard image to Agnes…");
+      const submittedResponse = await fetch(`${AGNES_API_BASE}/v1/videos`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${config.apiKey}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(30_000),
+      }).catch(() => {
+        throw new Error("Agnes did not confirm the submission. Check Agnes for an existing clip before retrying.");
+      });
+      const responseText = await submittedResponse.text().catch(() => {
+        throw new Error("Agnes did not confirm the submission. Check Agnes for an existing clip before retrying.");
+      });
+      let responseData: any = null;
+      try { responseData = responseText ? JSON.parse(responseText) : null; } catch { /* keep provider text */ }
 
-    if (submittedResponse.ok) {
-      submitted = responseData as { video_id?: string; id?: string; task_id?: string } | null;
-      break;
+      if (submittedResponse.ok) {
+        videoId = String(responseData?.video_id || "").trim();
+        if (!videoId) throw new Error("Agnes accepted the request without returning a video ID. Check Agnes before retrying.");
+        await prisma.scene.update({
+          where: { id: scene.id },
+          data: { agnesVideoId: videoId, agnesInputHash: inputHash },
+        });
+        break;
+      }
+
+      const providerCode = String(responseData?.code || responseData?.error?.code || "");
+      if (submittedResponse.status !== 503 || providerCode !== "video_queue_full") {
+        throw new Error(`Agnes could not accept this clip (${submittedResponse.status}): ${responseText.slice(0, 400)}`);
+      }
+      const delay = queueRetryDelaysMs[attempt];
+      if (delay === undefined) break;
+      report(`Agnes queue is full. Retrying in ${delay / 1000}s (attempt ${attempt + 2} of 4).`);
+      console.warn(`Agnes queue is full for scene ${scene.id}. Retrying in ${delay / 1000}s.`);
+      await sleep(delay);
     }
-
-    const providerCode = String(responseData?.code || responseData?.error?.code || "");
-    const isQueueFull = submittedResponse.status === 503 && providerCode === "video_queue_full";
-    const detail = responseText.slice(0, 700);
-    if (!isQueueFull) {
-      throw new Error(`Agnes Video could not accept this scene (${submittedResponse.status}): ${detail}`);
-    }
-
-    lastQueueError = detail || "Agnes Video queue is full.";
-    if (attempt >= queueRetryDelaysMs.length) break;
-    const waitSeconds = Math.round(queueRetryDelaysMs[attempt] / 1000);
-    console.warn(`Agnes queue is full. Retrying scene submission in ${waitSeconds} seconds (attempt ${attempt + 2} of ${queueRetryDelaysMs.length + 1}).`);
-    await sleep(queueRetryDelaysMs[attempt]);
-  }
-
-  if (!submitted) {
-    throw new Error(`Agnes Video's queue remained full after 4 attempts. Your storyboard and scene data are unchanged. Wait a little and retry this render. Provider response: ${lastQueueError.slice(0, 400)}`);
-  }
-  const videoId = String(submitted.video_id || "").trim();
-  if (!videoId) {
-    throw new Error("Agnes Video did not return a video_id. The task was not polled; check the Agnes API response.");
+    if (!videoId) throw new Error("Agnes's queue remained full after four attempts. Retry when Agnes has capacity.");
+    report("Agnes accepted the clip. Waiting for its render status…");
   }
 
   const resultUrl = new URL("/agnesapi", AGNES_API_BASE);
@@ -295,6 +299,9 @@ async function generateVideoWithAgnes(
   while (Date.now() < deadline) {
     const resultResponse = await fetch(resultUrl, {
       headers: { authorization: `Bearer ${config.apiKey}` },
+      signal: AbortSignal.timeout(30_000),
+    }).catch(() => {
+      throw new Error("Agnes did not respond to a status check. Retry Render to resume the accepted clip.");
     });
     if (!resultResponse.ok) {
       const detail = await resultResponse.text();
@@ -308,6 +315,10 @@ async function generateVideoWithAgnes(
       message?: string;
     };
     if (result.status === "failed") {
+      await prisma.scene.updateMany({
+        where: { id: scene.id, agnesVideoId: videoId },
+        data: { agnesVideoId: null, agnesInputHash: null },
+      });
       const detail = typeof result.error === "string" ? result.error : result.error?.message;
       throw new Error(detail || result.message || "Agnes Video generation failed.");
     }
@@ -315,7 +326,8 @@ async function generateVideoWithAgnes(
       if (!result.url || !/^https:\/\//i.test(result.url)) {
         throw new Error("Agnes marked the scene complete but did not return a valid video URL.");
       }
-      const videoResponse = await fetch(result.url);
+      report("Downloading the completed clip from Agnes…");
+      const videoResponse = await fetch(result.url, { signal: AbortSignal.timeout(90_000) });
       if (!videoResponse.ok) {
         throw new Error(`Could not download the completed Agnes video (${videoResponse.status}).`);
       }
@@ -325,55 +337,19 @@ async function generateVideoWithAgnes(
       fs.writeFileSync(targetAbsPath, videoBytes);
       return;
     }
+    const stage = result.status === "processing" || result.status === "running" ? "generating the clip" : "preparing the clip";
+    const progress = typeof result.progress === "number" && result.progress > 0 && result.progress <= 100
+      ? ` (${Math.round(result.progress)}%)` : "";
+    report(`Agnes is ${stage}${progress}…`);
     await sleep(2000);
   }
-  throw new Error("Agnes Video took too long to finish this scene. Check the Agnes task status before retrying.");
-}
-
-async function getAgnesReferenceImages(
-  project: any,
-  sceneCastIds: string[]
-): Promise<Array<{ url: string; name: string; role: string; description: string; outfit: string }>> {
-  const castEntries = (project.castMembers || []).filter((entry: any) =>
-    sceneCastIds.length === 0 || sceneCastIds.includes(entry.artistId)
-  );
-  const selected = castEntries.length
-    ? castEntries
-    : project.character
-      ? [{ artistId: project.character.id, role: "Lead Vocalist", appearanceNotes: "Preserve the reference portrait styling.", artist: project.character }]
-      : [];
-
-  const references = await Promise.all(selected.slice(0, 4).map(async (entry: any) => {
-    const artist = entry.artist;
-    const storedPath = String(artist?.refImagePath || "").trim();
-    if (!storedPath) {
-      throw new Error(`The Artist Locker portrait for ${artist?.name || "a selected artist"} is missing. Save a portrait before rendering with Agnes so the character can be referenced.`);
-    }
-    let url = "";
-    if (/^https:\/\//i.test(storedPath)) {
-      url = storedPath;
-    } else {
-      const objectPath = storedPath.replace(/^\/+/, "");
-      if (!objectPath.startsWith("characters/")) {
-        throw new Error(`The Artist Locker portrait for ${artist?.name || "a selected artist"} is not stored in the supported character library.`);
-      }
-      url = await createNocturneSignedUrl(objectPath, 3600);
-    }
-    return {
-      url,
-      name: String(artist?.name || "Lead Artist"),
-      role: String(entry.role || "Lead Vocalist"),
-      description: String(artist?.visualPrompt || ""),
-      outfit: String(entry.appearanceNotes || "Match the exact outfit shown in the reference portrait."),
-    };
-  }));
-  return references.filter((item): item is NonNullable<typeof item> => Boolean(item?.url));
+  throw new Error("Agnes Video took too long to finish this scene. Retry Render to resume the accepted clip.");
 }
 
 async function getStoryboardImageReference(
   imagePath: string | null | undefined,
   shotNumber: number
-): Promise<{ url: string }> {
+): Promise<{ url: string; version: string }> {
   const objectPath = getPublicAssetObjectPath(String(imagePath || ""));
   // Uploaded images use scenes/, while AI-generated storyboard images from
   // the existing keyframe pipeline are stored under projects/. Both are durable
@@ -390,7 +366,8 @@ async function getStoryboardImageReference(
   if (!stat?.isFile() || stat.size < 1024) {
     throw new Error(`Storyboard image for Shot ${shotNumber} is missing or incomplete. Regenerate or re-upload that scene image.`);
   }
-  return { url: await createNocturneSignedUrl(objectPath, 3600) };
+  const version = crypto.createHash("sha256").update(await fs.promises.readFile(absolutePath)).digest("hex");
+  return { url: await createNocturneSignedUrl(objectPath, 3600), version };
 }
 
 
@@ -2825,6 +2802,7 @@ interface RenderJob {
 }
 
 const renderJobs = new Map<string, RenderJob>();
+let startingRender = false;
 
 
 async function runRenderPipeline(
@@ -2919,10 +2897,6 @@ async function runRenderPipeline(
           })
           .filter(Boolean)
           .join("; ");
-        const referenceProfiles = await getAgnesReferenceImages(project, sceneCastIds);
-        const referenceInstructions = referenceProfiles.map((artist, index) =>
-          `<Picture ${index + 2}> is the exact visual identity of ${artist.name}, the ${artist.role}. Preserve this person's face, skin tone, hair, age, body type, and distinguishing features exactly. Wardrobe: ${artist.outfit} Physical description: ${artist.description}.`
-        ).join("\n");
         const prompt = [
           "Generate one coherent, live-action image-to-video music-video clip. The first supplied image is the approved storyboard keyframe for this exact scene. Animate that image; preserve its subjects, identities, wardrobe, location, composition, lighting, and props. Do not replace it with a newly invented scene.",
           "The storyboard keyframe is the visual source of truth. Keep the same people and environment from the image while adding only the motion described below.",
@@ -2932,12 +2906,11 @@ async function runRenderPipeline(
           `THIS EXACT STORYBOARD SCENE — reproduce these subjects, setting, props, and action: ${s.imagePrompt || "Cinematic music video scene"}.`,
           `LYRIC MEANING AND ACTION TO VISUALIZE: ${s.lyricSegment ? `"${s.lyricSegment}"` : "Instrumental passage"}.`,
           sceneCast ? `ONLY VISIBLE ARTISTS ALLOWED: ${sceneCast}. Do not add other people, couples, dancers, or background performers unless explicitly named in this scene.` : "Do not introduce any additional lead characters or couples; show only subjects explicitly described in this scene.",
-          "PICTURE 1 is the exact storyboard frame to animate. The remaining pictures, if supplied, are artist identity references only.",
-          referenceInstructions,
+          "The supplied opening keyframe is the exact storyboard frame to animate.",
           `SHOT CATEGORY: ${String(s.shotType || "broll").toUpperCase()}.`,
           `CAMERA AND SUBJECT MOVEMENT: ${s.motionPrompt || "Purposeful cinematic camera movement"}.`,
           `VISUAL STYLE: ${stylePreset.name}. ${stylePreset.modifiers}.`,
-          "When reference portraits are supplied, the matching person in each portrait must appear in the video. Do not change their race, skin tone, gender presentation, face, hairstyle, or outfit. Never substitute a different person.",
+          "Preserve the race, skin tone, gender presentation, face, hairstyle, and outfit of the people in the approved opening frame.",
           "Show only the exact scene described. Do not invent a different plot, change the relationship or gender of characters, add unrelated people, montage random locations, or display captions, lyrics, logos, or written text.",
           "Create visible motion throughout the clip; this is a moving video scene, not a still photograph.",
         ].filter(Boolean).join("\n");
@@ -2953,8 +2926,14 @@ async function runRenderPipeline(
           prompt,
           ratioArg,
           duration,
-          [storyboardImage.url, ...referenceProfiles.map((artist) => artist.url)].slice(0, 5),
-          rawClipAbs
+          storyboardImage.url,
+          rawClipAbs,
+          s,
+          storyboardImage.version,
+          (label) => {
+            job.currentStep = `Clip ${shotNum}: ${label}`;
+            job.scenes[s.id].label = label;
+          },
         );
 
         // Trim/scale downloaded clip to exact (endSec - startSec) at 24fps (1920x1080 or 1080x1920)
@@ -3101,13 +3080,16 @@ async function runRenderPipeline(
     }
 
     await mirrorPublicAssetToSupabase(`/projects/${project.id}/final.mp4`);
-    await prisma.project.update({
+    await prisma.$transaction([prisma.project.update({
       where: { id: project.id },
       data: {
         finalVideoPath: `/projects/${project.id}/final.mp4`,
         status: "rendered",
       },
-    });
+    }), prisma.scene.updateMany({
+      where: { projectId: project.id },
+      data: { agnesVideoId: null, agnesInputHash: null },
+    })]);
 
     job.status = "completed";
     job.currentStep = "Final music video rendered!";
@@ -3149,13 +3131,17 @@ async function getMissingProjectKeyframes(scenes: Array<{ id: string; orderIndex
 app.post("/api/projects/:id/render", async (req: Request, res: Response) => {
   const id = String(req.params.id);
 
+  const existingJob = renderJobs.get(id);
+  if (existingJob?.status === "running") {
+    res.status(202).json({ job: existingJob });
+    return;
+  }
+  if (startingRender || Array.from(renderJobs.values()).some((job) => job.status === "running")) {
+    res.status(409).json({ error: "A video render is already running. Start this render after it finishes." });
+    return;
+  }
+  startingRender = true;
   try {
-    const existingJob = renderJobs.get(id);
-    if (existingJob && existingJob.status === "running") {
-      res.status(202).json({ job: existingJob });
-      return;
-    }
-
     const project = await prisma.project.findUnique({
       where: { id },
       include: {
@@ -3226,6 +3212,8 @@ app.post("/api/projects/:id/render", async (req: Request, res: Response) => {
     console.error("POST /api/projects/:id/render failed:", err);
     const message = err instanceof Error ? err.message : "Failed to start render pipeline.";
     res.status(500).json({ error: message });
+  } finally {
+    startingRender = false;
   }
 });
 

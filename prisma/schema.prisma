@@ -60,6 +60,8 @@ model Scene {
   castArtistIds String   @default("[]")
   imagePath    String?
   videoPath    String?
+  agnesVideoId String?
+  agnesInputHash String?
   status       String   @default("pending")
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt

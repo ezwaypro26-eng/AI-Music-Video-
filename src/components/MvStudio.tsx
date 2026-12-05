@@ -531,41 +531,64 @@ export const MvStudio: React.FC<MvStudioProps> = ({
     };
   }, [activeProject?.id]);
 
-  // Poll live per-scene render status while render job is running
+  // Poll sequentially so a slow request cannot pile up behind the next one.
   useEffect(() => {
     const projectId = activeProject?.id;
     if (!projectId || !renderingVideo) return;
 
-    let active = true;
+    const controller = new AbortController();
+    let timer: number;
+    let failures = 0;
+    let showedConnectionNotice = false;
     const poll = async () => {
       try {
-        const res = await fetch(`/api/projects/${projectId}/render-status`);
-        if (!res.ok || !active) return;
+        const res = await fetch(`/api/projects/${projectId}/render-status`, {
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
+        });
+        if (!res.ok) throw new Error("Render status is unavailable.");
         const data = await res.json();
+        if (controller.signal.aborted) return;
         const job: RenderJob | null = data.job || null;
-        if (!active) return;
+        failures = 0;
+        if (showedConnectionNotice) {
+          setStatusNotice(null);
+          showedConnectionNotice = false;
+        }
         setRenderJob(job);
 
-        if (job?.status === "completed") {
+        if (!job) {
+          setRenderingVideo(false);
+          setError("The render session ended. Tap Render again to resume any clips Agnes accepted.");
+          return;
+        }
+        if (job.status === "completed") {
           setRenderingVideo(false);
           if (data.project) onProjectUpdated(data.project);
           setStatusNotice(
             "Final music video rendered! Play below or tap Download MP4 to save to your iPad Photos."
           );
-        } else if (job?.status === "failed") {
+          return;
+        }
+        if (job.status === "failed") {
           setRenderingVideo(false);
           if (data.project) onProjectUpdated(data.project);
           setError(job.error || "Music video render failed.");
+          return;
         }
       } catch {
-        // Keep polling on transient network glitch
+        if (controller.signal.aborted) return;
+        failures += 1;
+        if (failures >= 2 && !showedConnectionNotice) {
+          showedConnectionNotice = true;
+          setStatusNotice("Render status is temporarily unavailable. Reconnecting to check the existing render…");
+        }
       }
+      if (!controller.signal.aborted) timer = window.setTimeout(poll, 1500);
     };
-
-    const timer = window.setInterval(poll, 1500);
+    timer = window.setTimeout(poll, 1500);
     return () => {
-      active = false;
-      window.clearInterval(timer);
+      controller.abort();
+      window.clearTimeout(timer);
     };
   }, [activeProject?.id, renderingVideo, onProjectUpdated]);
 
@@ -2724,7 +2747,7 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
                   )}
                 </p>
                 <p className="text-xs text-zinc-500 mt-2">
-                  The original uploaded song is added to the final MP4. Agnes animates each approved storyboard image; Artist Locker portraits are additional identity references. Generated mouth movements are not synchronized to the imported vocals.
+                  The original uploaded song is added to the final MP4. Agnes uses each approved storyboard image as the opening frame of its clip. Generated mouth movements are not synchronized to the imported vocals.
                 </p>
               </div>
               <span className="text-xs text-zinc-400 font-mono shrink-0">Agnes Video 2.5 Flash · 720p image-to-video</span>
@@ -2857,7 +2880,7 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
                           <p className="font-semibold tabular-nums">
                             Shot {String(st.orderIndex + 1).padStart(2, "0")} · {st.shotType}
                           </p>
-                          <p className="truncate opacity-85">{st.label}</p>
+                          <p className="break-words opacity-85">{st.label}</p>
                         </div>
                         {st.state === "rendering" ? (
                           <Loader2 className="w-4 h-4 animate-spin text-amber-400 shrink-0" />
