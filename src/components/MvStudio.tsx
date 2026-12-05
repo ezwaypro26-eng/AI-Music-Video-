@@ -28,7 +28,6 @@ import type {
   MusicVideoType,
   Project,
   RenderJob,
-  RenderQualityMode,
   Scene,
   SongScopeMode,
 } from "../types/studio";
@@ -89,22 +88,22 @@ const MUSIC_VIDEO_TYPES: ReadonlyArray<{
     id: "narrative",
     label: "Narrative + Performance",
     shortLabel: "Narrative",
-    mixNote: "~60% B-roll · 40% Lip-sync",
+    mixNote: "Story scenes and artist portraits",
     desc: "Cinematic story scenes blended with vocal hooks.",
   },
   {
     id: "performance",
     label: "Pure Performance",
     shortLabel: "Performance",
-    mixNote: "~80% Lip-sync · Spotlight",
+    mixNote: "Artist-focused stills",
     desc: "Artist front-and-center singing to camera.",
   },
   {
     id: "visualizer",
     label: "Cinematic Visualizer",
     shortLabel: "Visualizer",
-    mixNote: "~85% Moody B-roll · Story",
-    desc: "Atmospheric visual metaphors & minimal lip-sync.",
+    mixNote: "Visual motifs and environments",
+    desc: "Atmospheric imagery built around the song’s themes.",
   },
   {
     id: "hype",
@@ -255,7 +254,8 @@ export const MvStudio: React.FC<MvStudioProps> = ({
   const [splitting, setSplitting] = useState(false);
   const [generatingStoryboard, setGeneratingStoryboard] = useState(false);
   const [renderingVideo, setRenderingVideo] = useState(false);
-  const [renderQualityMode, setRenderQualityMode] = useState<RenderQualityMode>("turbo");
+  const [openingTitle, setOpeningTitle] = useState("");
+  const [openingTagline, setOpeningTagline] = useState("");
   const [renderJob, setRenderJob] = useState<RenderJob | null>(null);
   const [autoSaveState, setAutoSaveState] = useState<"saved" | "saving" | "error">("saved");
   const [hydratedProjectId, setHydratedProjectId] = useState<string | null>(null);
@@ -383,7 +383,8 @@ export const MvStudio: React.FC<MvStudioProps> = ({
     setSectionStartSec(Number.isFinite(Number(savedSettings.sectionStartSec)) ? Number(savedSettings.sectionStartSec) : 0);
     setSectionEndSec(Number.isFinite(Number(savedSettings.sectionEndSec)) ? Number(savedSettings.sectionEndSec) : 30);
     setSecPerScene(Math.max(2, Math.min(12, Number(savedSettings.secPerScene) || 4)));
-    setRenderQualityMode(savedSettings.renderQualityMode === "budget" || savedSettings.renderQualityMode === "master" ? savedSettings.renderQualityMode : "turbo");
+    setOpeningTitle(typeof savedSettings.openingTitle === "string" ? savedSettings.openingTitle : "");
+    setOpeningTagline(typeof savedSettings.openingTagline === "string" ? savedSettings.openingTagline : "");
     setAutoSaveState("saved");
     setHydratedProjectId(activeProject.id);
   }, [activeProject?.id]);
@@ -392,7 +393,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
   // these values on the project record, so they follow the project across sessions.
   useEffect(() => {
     if (!activeProject || hydratedProjectId !== activeProject.id) return;
-    const settings = { scopeMode, sectionStartSec, sectionEndSec, secPerScene, renderQualityMode };
+    const settings = { scopeMode, sectionStartSec, sectionEndSec, secPerScene, openingTitle, openingTagline };
     const castMembers = castDraft.map((entry, index) => ({ ...entry, sortOrder: index + 1 }));
     const savedCast = (activeProject.castMembers || []).map((entry) => ({
       artistId: entry.artistId, role: entry.role || "Lead Vocalist",
@@ -435,7 +436,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
       });
     }, 650);
     return () => window.clearTimeout(timer);
-  }, [activeProject?.id, hydratedProjectId, title, concept, aspectRatio, videoType, visualStyle, rawLyrics, castDraft, scopeMode, sectionStartSec, sectionEndSec, secPerScene, renderQualityMode, onProjectUpdated]);
+  }, [activeProject?.id, hydratedProjectId, title, concept, aspectRatio, videoType, visualStyle, rawLyrics, castDraft, scopeMode, sectionStartSec, sectionEndSec, secPerScene, openingTitle, openingTagline, onProjectUpdated]);
 
   // Save scene timing, cast, and prompt edits automatically, independently per shot.
   useEffect(() => {
@@ -519,7 +520,6 @@ export const MvStudio: React.FC<MvStudioProps> = ({
         if (cancelled || !data) return;
         const job: RenderJob | null = data.job || null;
         setRenderJob(job);
-        if (job?.qualityMode) setRenderQualityMode(job.qualityMode);
         setRenderingVideo(job?.status === "running");
       })
       .catch(() => {
@@ -558,7 +558,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
 
         if (!job) {
           setRenderingVideo(false);
-          setError("The render session ended. Tap Render again to resume any clips Agnes accepted.");
+          setError("The export was interrupted. Tap Export Storyboard MP4 to try again.");
           return;
         }
         if (job.status === "completed") {
@@ -656,7 +656,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
           videoType: newVideoType,
           visualStyle: newVisualStyle,
           rawLyrics: newRawLyrics,
-          workflowSettings: JSON.stringify({ scopeMode: "full", sectionStartSec: 0, sectionEndSec: 30, secPerScene: 4, renderQualityMode: "turbo" }),
+          workflowSettings: JSON.stringify({ scopeMode: "full", sectionStartSec: 0, sectionEndSec: 30, secPerScene: 4, openingTitle: "", openingTagline: "" }),
           characterId: newCharacterId || null,
           castMembers: newCharacterId ? [{ artistId: newCharacterId, role: "Lead Vocalist", appearanceNotes: "" }] : [],
         }),
@@ -776,7 +776,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
           rawLyrics,
           characterId: effectiveCastDraft[0]?.artistId || null,
           castMembers: effectiveCastDraft.map((entry, index) => ({ ...entry, sortOrder: index + 1 })),
-          workflowSettings: JSON.stringify({ scopeMode, sectionStartSec, sectionEndSec, secPerScene, renderQualityMode }),
+          workflowSettings: JSON.stringify({ scopeMode, sectionStartSec, sectionEndSec, secPerScene, openingTitle, openingTagline }),
         }),
       });
       const data = await res.json();
@@ -843,7 +843,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
           characterId: castDraft[0]?.artistId || null,
           castMembers: castDraft.map((entry, index) => ({ ...entry, sortOrder: index + 1 })),
           visualStyle,
-          workflowSettings: JSON.stringify({ scopeMode, sectionStartSec, sectionEndSec, secPerScene, renderQualityMode }),
+          workflowSettings: JSON.stringify({ scopeMode, sectionStartSec, sectionEndSec, secPerScene, openingTitle, openingTagline }),
           scopeMode,
           sectionStartSec,
           sectionEndSec: clampedSectionEndSec,
@@ -1125,7 +1125,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
       const res = await fetch(`/api/projects/${activeProject.id}/render`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ qualityMode: renderQualityMode }),
+        body: JSON.stringify({ title: openingTitle, tagline: openingTagline }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -1184,7 +1184,7 @@ export const MvStudio: React.FC<MvStudioProps> = ({
             MV Studio
           </h1>
           <p className="text-sm sm:text-base text-zinc-400 max-w-2xl">
-            Analyze your song once, build a timed storyboard, and generate each video scene directly from text with LTX-2.5.
+            Analyze your song, build a timed storyboard, and export the stills with your music.
           </p>
         </div>
 
@@ -2400,7 +2400,7 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
                   Storyboard Scenes ({activeProject.scenes.length} shots)
                 </h2>
                 <p className="text-xs sm:text-sm text-zinc-400">
-                  Generate one image for each storyboard scene. The video renderer animates those exact images in storyboard order.
+                  Generate one image for each storyboard scene. The export changes images at the saved shot times.
                   <span className="block mt-1 text-amber-300">{activeProject.scenes.filter((scene) => Boolean(scene.imagePath)).length} of {activeProject.scenes.length} scene images ready</span>
                 </p>
               </div>
@@ -2602,7 +2602,7 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
                               />
                             </label>
                           </div>
-                          <p className="text-[11px] leading-relaxed text-zinc-400">This exact image is sent as the first visual reference and animated into this shot. The storyboard controls the scene order and timing.</p>
+                          <p className="text-[11px] leading-relaxed text-zinc-400">This image appears in the MP4 at this shot’s start time.</p>
                         </div>
 
                         {/* Timing + Shot Type Controls */}
@@ -2718,7 +2718,7 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
             )}
           </section>
 
-          {/* STEP 04: Render Final Music Video */}
+          {/* STEP 04: Export Storyboard MP4 */}
           <section
             id="step-render"
             className="rounded-2xl bg-[#111114] border border-zinc-800/90 p-5 sm:p-6 space-y-5 scroll-mt-6"
@@ -2728,14 +2728,10 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
                 <span className="font-mono text-xs text-amber-400">STEP 04</span>
                 <h2 className="text-lg sm:text-xl font-semibold text-zinc-100 flex items-center gap-2 mt-0.5">
                   <Video className="w-5 h-5 text-amber-400" />
-                  <span>Render Final Music Video</span>
+                  <span>Export Storyboard MP4</span>
                 </h2>
                 <p className="text-xs sm:text-sm text-zinc-400 mt-0.5 tabular-nums">
-                  {activeProject.scenes.length} storyboard scenes — each scene image is animated into video
-                  <span aria-hidden="true"> · </span>
-                  {activeProject.scenes.filter((s) => s.shotType === "lipsync").length} performance-framed shots
-                  <span aria-hidden="true"> · </span>
-                  {activeProject.scenes.filter((s) => s.shotType !== "lipsync").length} story shots
+                  {activeProject.scenes.length} storyboard stills
                   {activeProject.scenes.length > 0 && (
                     <>
                       <span aria-hidden="true"> · </span>
@@ -2747,47 +2743,24 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
                   )}
                 </p>
                 <p className="text-xs text-zinc-500 mt-2">
-                  LTX uses the approved image and matching vocal segment for lip-sync shots. Agnes animates approved images for B-roll. The original song plays in the final MP4.
+                  Your original song plays continuously while the stills cut at the storyboard timestamps.
                 </p>
               </div>
-              <span className="text-xs text-zinc-400 font-mono shrink-0">Agnes B-roll · LTX lip-sync</span>
             </div>
 
-            <div className="space-y-2">
-              <span className="block text-xs font-medium text-zinc-300">
-                Render engines
-              </span>
-              <div className="grid grid-cols-1 gap-2.5">
-                {(
-                  [
-                    {
-                      id: "turbo",
-                      title: "Agnes Video 2.5 Flash + LTX A2Vid",
-                      meta: "Storyboard image-to-video and audio-driven lip-sync",
-                    },
-                  ] as const
-                ).map((preset) => {
-                  const active = renderQualityMode === preset.id;
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      disabled={renderingVideo}
-                      onClick={() => setRenderQualityMode(preset.id)}
-                      className={`min-h-[52px] px-4 py-2.5 rounded-xl border text-left transition-colors ${
-                        active
-                          ? "bg-amber-500/15 border-amber-500 text-amber-100"
-                          : "bg-zinc-950 border-zinc-800 text-zinc-300 hover:border-zinc-700"
-                      }`}
-                    >
-                      <p className="text-sm font-semibold">{preset.title}</p>
-                      <p className="text-xs font-mono text-zinc-400 mt-0.5">
-                        {preset.meta}
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="space-y-1 text-sm text-zinc-300">
+                <span>Opening title (optional)</span>
+                <input className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2"
+                  value={openingTitle} maxLength={64} placeholder={activeProject.title}
+                  onChange={(event) => setOpeningTitle(event.target.value)} disabled={renderingVideo} />
+              </label>
+              <label className="space-y-1 text-sm text-zinc-300">
+                <span>Tagline (optional)</span>
+                <input className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2"
+                  value={openingTagline} maxLength={96} placeholder="A music film by…"
+                  onChange={(event) => setOpeningTagline(event.target.value)} disabled={renderingVideo} />
+              </label>
             </div>
 
             <button
@@ -2800,13 +2773,13 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
                 <>
                   <Loader2 className="w-5 h-5 animate-spin" />
                   <span>
-                    Rendering Final Music Video ({renderJob?.completedScenes ?? 0}/{renderJob?.totalScenes ?? activeProject.scenes.length})...
+                    Exporting Storyboard MP4 ({renderJob?.completedScenes ?? 0}/{renderJob?.totalScenes ?? activeProject.scenes.length})...
                   </span>
                 </>
               ) : (
                 <>
                   <Video className="w-5 h-5" />
-                  <span>Render Final Music Video</span>
+                  <span>Export Storyboard MP4</span>
                 </>
               )}
             </button>
@@ -2835,10 +2808,7 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
                     <span className="block text-xs text-amber-200/80 tabular-nums">
                       {(() => {
                         const remainingScenes = Math.max(0, renderJob.totalScenes - renderJob.completedScenes);
-                        const elapsedSeconds = Math.max(1, (estimateClock - renderJob.startedAt) / 1000);
-                        const secondsPerScene = renderJob.completedScenes > 0 ? Math.max(60, elapsedSeconds / renderJob.completedScenes) : 180;
-                        const estimateSeconds = remainingScenes * secondsPerScene + (remainingScenes > 0 ? 60 : 0);
-                        return remainingScenes > 0 ? "Estimated remaining: " + formatRemainingTime(estimateSeconds) : "Finalizing video...";
+                        return remainingScenes > 0 ? "Encoding storyboard stills…" : "Finalizing MP4…";
                       })()}
                     </span>
                   </div>
@@ -2878,7 +2848,7 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
                       >
                         <div className="min-w-0">
                           <p className="font-semibold tabular-nums">
-                            Shot {String(st.orderIndex + 1).padStart(2, "0")} · {st.shotType}
+                            Shot {String(st.orderIndex + 1).padStart(2, "0")}
                           </p>
                           <p className="break-words opacity-85">{st.label}</p>
                         </div>

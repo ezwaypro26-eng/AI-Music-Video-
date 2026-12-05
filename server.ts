@@ -1,3 +1,4 @@
+import { encodeStoryboard } from "./storyboard-export";
 import "dotenv/config";
 import express from "express";
 import type { Request, Response } from "express";
@@ -8,7 +9,7 @@ import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import multer from "multer";
-import { PrismaClient } from "@prisma/client";
+import { PrismaClient, type Prisma } from "@prisma/client";
 import { GoogleGenAI } from "@google/genai";
 import OpenAI from "openai";
 import { getVideoStyle, normalizeVideoStyle } from "./src/lib/videoStyles";
@@ -759,6 +760,7 @@ async function generateImageWithModalFlux(params: {
 
 async function saveScenePngFromModalFlux(params: {
   projectId: string;
+  sceneId: string;
   orderIndex: number;
   prompt: string;
   aspectRatio: string;
@@ -767,9 +769,9 @@ async function saveScenePngFromModalFlux(params: {
 }): Promise<string> {
   const projectDir = path.join(PROJECTS_DIR, params.projectId);
   fs.mkdirSync(projectDir, { recursive: true });
-  const targetPngPath = path.join(projectDir, `scene_${params.orderIndex}.png`);
+  const targetPngPath = path.join(projectDir, `scene_${params.sceneId}.png`);
   const temporaryPngPath = `${targetPngPath}.${crypto.randomUUID()}.tmp`;
-  const publicImagePath = `/projects/${params.projectId}/scene_${params.orderIndex}.png`;
+  const publicImagePath = `/projects/${params.projectId}/scene_${params.sceneId}.png`;
   try {
     await generateImageWithModalFlux({
       model: params.model, prompt: params.prompt, aspectRatio: params.aspectRatio,
@@ -791,6 +793,7 @@ async function saveScenePngFromModalFlux(params: {
 
 async function generateSceneKeyframeWithFlux(params: {
   projectId: string;
+  sceneId: string;
   orderIndex: number;
   aspectRatio: string;
   imagePrompt: string;
@@ -799,7 +802,8 @@ async function generateSceneKeyframeWithFlux(params: {
   characterVisualPrompt?: string | null;
   characterRefPath?: string | null;
 }): Promise<string> {
-  const baseDesc = params.imagePrompt.trim() || params.lyricSegment.trim() || "Atmospheric music video scene";
+  const description = params.imagePrompt.trim() || params.lyricSegment.trim() || "Atmospheric music video scene";
+  const baseDesc = `${description} Compose one readable frame with a distinct focal subject, motivated light, and clear depth. Preserve the requested visual style. No lettering, captions, logos, or watermarks.`;
 
   if (params.characterRefPath) {
     const identityLine = params.characterName
@@ -807,6 +811,7 @@ async function generateSceneKeyframeWithFlux(params: {
       : "Preserve the singer's exact identity, face, hair, and outfit from the supplied reference image.";
     return saveScenePngFromModalFlux({
       projectId: params.projectId,
+      sceneId: params.sceneId,
       orderIndex: params.orderIndex,
       aspectRatio: params.aspectRatio,
       prompt: `${identityLine} ${baseDesc} 35mm cinematic music video still.`,
@@ -818,6 +823,7 @@ async function generateSceneKeyframeWithFlux(params: {
   const fallbackPrompt = `${params.characterVisualPrompt ? `${params.characterVisualPrompt}. ` : ""}${baseDesc}, 35mm cinematic music video still.`;
   return saveScenePngFromModalFlux({
     projectId: params.projectId,
+    sceneId: params.sceneId,
     orderIndex: params.orderIndex,
     aspectRatio: params.aspectRatio,
     prompt: fallbackPrompt,
@@ -2049,16 +2055,11 @@ LIP-SYNC GATING IS STRICT and applies in every video mode, including Performance
 const DIRECTOR_FRAMINGS = ["Wide", "Close-Up", "Medium Close-Up", "Low Angle", "Tracking"];
 
 const MUSIC_VIDEO_TYPE_DIRECTIONS: Record<MusicVideoType, string> = {
-  narrative:
-    "Style: Narrative + Performance. Blend cinematic story B-roll scenes (around 60%) with emotional lip-synced vocal performance shots on choruses and key hooks (around 40%).",
-  performance:
-    "Style: Performance-forward. Keep the artist front-and-center in studio, spotlight, or concert setups, but obey the strict framing-based lip-sync gate: only face-filling close-ups may be lipsync; wide, full-body, group, and over-the-shoulder performance coverage is always broll.",
-  visualizer:
-    "Style: Cinematic B-Roll / Visualizer. Focus heavily on atmospheric visual storytelling, mood, and environmental metaphors (`shotType: 'broll'` for ~85-90% of shots, saving `lipsync` only for 1-2 peak chorus moments).",
-  hype:
-    "Style: High-Energy Rap / Dance Cut. Emphasize bold low-angle hero framing, rapid kinetic energy, hard-source stage strobes, sodium-amber practicals, direct-flash highlights, confident lip-sync hooks (`lipsync` on chorus/hook), and punchy kinetic B-roll.",
-  retro:
-    "Style: Retro 90s VHS / Analog Film. Warm halation, nostalgic 35mm film grain, candid late-night locations, intimate camcorder/stage textures, balancing soulful lip-sync and vintage B-roll.",
+  narrative: "Build a character-driven story with a visible setup, turning point, and payoff. Intercut expressive portraits at lyrical peaks.",
+  performance: "Keep the artist central. Vary silhouettes, close portraits, environmental wides, crowd reactions, and telling wardrobe or prop details.",
+  visualizer: "Build a sequence of distinct environmental and object images connected by recurring motifs and the song’s emotional arc.",
+  hype: "Use bold low angles, strong gestures, decisive action, and hard-source lighting. Make changes in energy readable in the stills.",
+  retro: "Use period-specific wardrobe, props, lenses, and lighting. Maintain one consistent analog look across scenes.",
 };
 
 app.post("/api/projects/:id/generate-storyboard", async (req: Request, res: Response) => {
@@ -2313,14 +2314,9 @@ Use all five framing values across the storyboard. Rotate between Wide, Close-Up
 - Tracking: kinetic lateral or forward-moving composition with foreground parallax.
 Never repeat the same shot scale, composition, setting, lighting setup, or central action in adjacent shots. The application validates and corrects adjacent framing repeats.
 
-LIP-SYNC SHOTS — REQUIRED WHEN VOCALS ARE PRESENT:
-For narrative, performance, hype, and retro videos, make approximately one out of every three eligible vocal scenes a lip-sync performance, prioritizing chorus, hook, and emotionally important lyric moments. Visualizer videos should use mostly B-roll, with 1–2 lip-sync shots at peak chorus moments. Instrumental scenes must be B-roll.
-A lip-sync scene MUST use Close-Up or Medium Close-Up, show exactly one assigned lead/featured artist's face prominently, and keep the mouth unobstructed and clearly visible for accurate lip animation. Assign that artist's castArtistId. Do not label wide, full-body, group, silhouette, tracking, or over-the-shoulder compositions as lip-sync. For B-roll, use a meaningful lyric-specific object, location, action, or environmental metaphor rather than another generic performance angle.
-
-MOTIVATED LIGHT AND CAMERA
-Choose lighting that dramatizes the actual lyric: headlights cutting through dust or smoke, sodium-vapor amber against cold steel blue, harsh direct flash, welding sparks, dashboard glow, hard noon sun, projector flicker, sunrise edge light, or another motivated source. Do not use neon.
-For B-roll motionPrompt, write specific kinetic camera choreography: crash zooms, whip pans, low-angle tracking pushes, fast orbit reveals, handheld impact shake, snap reframes, or aggressive rack-focus moves, tied to the action in the lyric. For lipsync shots, keep the artist's face and upper body cleanly framed and readable; use controlled dolly or restrained push with stable facial framing, never chaotic shake across the mouth.
-Each imagePrompt describes a single coherent still frame: artist/subject identity, lyric-specific action and objects, wardrobe, motivated lighting, environment, composition, and tactile film detail. Do not put camera-motion instructions in imagePrompt. Each motionPrompt describes movement only.
+STILL-FRAME STORYTELLING
+Build an opening that establishes the situation, a progression of visible choices or consequences, and a closing image that pays off an earlier detail. Use a recurring prop, color, or location to connect the sequence. Each frame has one clear focal subject and one readable action. Write all shots as broll in the schema, including stills of the artist performing. Alternate artist portraits with meaningful environmental details where the story calls for them. Tracking is a framing label for a lateral composition with depth, captured as one decisive still.
+Carry wardrobe, geography, time of day, and palette across adjacent shots until the story motivates a change. Each imagePrompt describes the actual composition, artist identity, lyric-specific gesture or object, lighting source, and foreground/background. Keep key faces and action within the requested aspect ratio. Leave the bottom third of the opening frame clear for optional title text. No generated typography, subtitles, logos, or watermarks. Keep motionPrompt as an optional production note.
 
 MULTI-ARTIST CAST LOCK — ABSOLUTE:
 Use only the supplied cast profiles. For every shot, return castArtistIds containing the exact artistId values for every cast member visibly appearing in that shot. Assign Lead Vocalist to main verses and choruses; Featured Artist to their feature/rap verse; Backup Vocalists to group/wide stage shots or backing-vocal moments; Co-Star / Love Interest only where lyrics and story call for them. A shot may include multiple IDs. Never invent, merge, swap, or duplicate identities. Every imagePrompt MUST name each appearing artist exactly, state their assigned role, physical description, and exact outfit lock. Preserve each artist's distinct face, hair, body, and wardrobe in every shot. If no artist should appear, return an empty castArtistIds array and describe a non-performer visual.
@@ -2375,7 +2371,10 @@ Return the exact JSON schema requested. Do not add keys, markdown, commentary, o
             castArtistIds: string[];
           }>;
         };
-        return Array.isArray(parsed.scenes) ? parsed.scenes : [];
+        if (parsed.scenes?.length !== targetShots || parsed.scenes.some((scene) => !scene.imagePrompt?.trim())) {
+          throw new Error(`The director returned incomplete shots for ${win.start}s–${win.end}s. Try generating the storyboard again.`);
+        }
+        return parsed.scenes;
       })
     );
 
@@ -2391,81 +2390,33 @@ Return the exact JSON schema requested. Do not add keys, markdown, commentary, o
       where: { projectId: id },
       orderBy: { orderIndex: "asc" },
     });
-    if (scopeMode === "section") {
-      const overlappingScenes = existingScenes.filter(
-        (scene) => Number(scene.startSec) < rangeEnd && Number(scene.endSec) > rangeStart
-      );
-      for (const scene of overlappingScenes) {
-        deletePublicAsset(scene.imagePath);
-        deletePublicAsset(scene.videoPath);
-      }
-      if (overlappingScenes.length > 0) {
-        await prisma.scene.deleteMany({
-          where: { id: { in: overlappingScenes.map((scene) => scene.id) } },
-        });
-      }
-    } else {
-      for (const scene of existingScenes) {
-        deletePublicAsset(scene.imagePath);
-        deletePublicAsset(scene.videoPath);
-      }
-      await prisma.scene.deleteMany({ where: { projectId: id } });
-    }
-
     const retainedScenes = scopeMode === "section"
-      ? existingScenes.filter((scene) =>
-          Number(scene.endSec) <= rangeStart || Number(scene.startSec) >= rangeEnd
-        )
+      ? existingScenes.filter((scene) => scene.endSec <= rangeStart || scene.startSec >= rangeEnd)
       : [];
+    const retainedIds = new Set(retainedScenes.map((scene) => scene.id));
+    const replacedIds = existingScenes.filter((scene) => !retainedIds.has(scene.id)).map((scene) => scene.id);
+    const newScenes: Prisma.SceneCreateManyInput[] = [];
     let nextOrderIndex = retainedScenes.reduce(
       (max, scene) => Math.max(max, scene.orderIndex), -1
     ) + 1;
-    let cursor = rangeStart;
     let previousFraming: string | null = null;
-    for (let i = 0; i < rawScenes.length; i++) {
-      const item = rawScenes[i];
-      const plannedWindow = allShotWindows[i];
-      const rawDur = Number(item.endSec) - Number(item.startSec);
-      const fallbackDuration = Number(Math.min(5.5, Math.max(4.0, Number.isFinite(rawDur) ? rawDur : 4.5)).toFixed(2));
-      const startSec = Number((plannedWindow?.startSec ?? cursor).toFixed(2));
-      const endSec = Number((plannedWindow?.endSec ?? (startSec + fallbackDuration)).toFixed(2));
-      cursor = endSec;
-
-      const lyricForShot = String(plannedWindow?.lyricSegment || item.lyricSegment || "").trim();
-      const isInstrumental = !lyricForShot || /^(instrumental performance|instrumental)$/i.test(lyricForShot);
-      const forcedVocalLipSync = nextVideoType !== "visualizer" && !isInstrumental &&
-        castProfiles.length > 0 && i % 3 === 1;
-      const modelAssignedCastIds = Array.isArray(item.castArtistIds)
-        ? item.castArtistIds.filter((artistId) => castProfiles.some((cast: any) => cast.artistId === artistId)).slice(0, 4)
+    for (const [i, item] of rawScenes.entries()) {
+      const { startSec, endSec, lyricSegment } = allShotWindows[i];
+      const assignedCastIds = Array.isArray(item.castArtistIds)
+        ? [...new Set(item.castArtistIds)].filter((artistId) => castProfiles.some((cast: any) => cast.artistId === artistId)).slice(0, 4)
         : [];
-      const assignedCastIds = modelAssignedCastIds.length > 0
-        ? modelAssignedCastIds
-        : ((item.shotType === "lipsync" || forcedVocalLipSync) && castProfiles[0]
-          ? [castProfiles[0].artistId]
-          : []);
-      const hasAssignedArtist = assignedCastIds.length > 0;
-      const requestedLipSync = (item.shotType === "lipsync" || forcedVocalLipSync) &&
-        hasAssignedArtist && !isInstrumental;
       const rawFraming = String(item.framing || "");
-      const lipSyncFramings = ["Close-Up", "Medium Close-Up"];
-      const brollFramings = ["Wide", "Low Angle", "Tracking", "Close-Up"];
-      const framingOptions = requestedLipSync ? lipSyncFramings : brollFramings;
-      let framing = framingOptions.includes(rawFraming) ? rawFraming : framingOptions[i % framingOptions.length];
-      if (framing === previousFraming) {
-        framing = framingOptions.find((candidate) => candidate !== previousFraming) || framing;
-      }
+      const framing: string = DIRECTOR_FRAMINGS.includes(rawFraming) && rawFraming !== previousFraming
+        ? rawFraming
+        : DIRECTOR_FRAMINGS.find((candidate) => candidate !== previousFraming)!;
       previousFraming = framing;
-      const shotType = requestedLipSync && lipSyncFramings.includes(framing) ? "lipsync" : "broll";
+      const shotType = "broll";
       const enforcedCastLock = assignedCastIds.map((artistId) => {
         const cast: any = castProfiles.find((entry: any) => entry.artistId === artistId);
         return cast ? cast.name + " (" + cast.role + "); physical description: " + cast.physicalDescription +
           "; exact outfit lock: " + cast.outfitLock : "";
       }).filter(Boolean).join(" | ");
-      const lipSyncCompositionLock = shotType === "lipsync"
-        ? " LIP-SYNC COMPOSITION LOCK — single assigned artist only, tight face-dominant " + framing +
-          ", face turned visibly toward camera, unobstructed mouth clearly visible, lips fully inside frame, no group members, no wide/full-body composition. This close facial composition overrides any conflicting composition wording above."
-        : "";
-      const enforcedImagePrompt = String(item.imagePrompt || "").trim() + lipSyncCompositionLock +
+      const enforcedImagePrompt = `Frame composition: ${framing}. ${String(item.imagePrompt || "").trim()}` +
         (enforcedCastLock ? " CAST IDENTITY AND WARDROBE LOCK — " + enforcedCastLock +
           ". Keep each named artist's face, hair, body, and outfit distinct and unchanged; never swap identities or wardrobe." : "");
       const motionText = String(item.motionPrompt || "").trim();
@@ -2473,51 +2424,54 @@ Return the exact JSON schema requested. Do not add keys, markdown, commentary, o
         ? motionText
         : `${framing} framing — ${motionText}`;
 
-      await prisma.scene.create({
-        data: {
+      newScenes.push({
           projectId: id,
           orderIndex: nextOrderIndex++,
           startSec,
           endSec,
           // Use word timestamps for the actual shot window, not GPT's paraphrase
           // or an entire multi-minute Whisper segment.
-          lyricSegment: plannedWindow?.lyricSegment || "Instrumental performance",
+          lyricSegment: lyricSegment || "Instrumental performance",
           shotType,
           imagePrompt: enforcedImagePrompt,
           motionPrompt: motionWithFraming,
           castArtistIds: JSON.stringify(assignedCastIds),
           status: "pending",
-        },
       });
     }
 
-    // Re-index the merged timeline chronologically so existing and new
-    // section shots remain in a stable playback order.
-    if (scopeMode === "section") {
-      const mergedScenes = await prisma.scene.findMany({
-        where: { projectId: id },
-        orderBy: [{ startSec: "asc" }, { endSec: "asc" }],
-      });
-      for (let index = 0; index < mergedScenes.length; index++) {
-        if (mergedScenes[index].orderIndex !== index) {
-          await prisma.scene.update({
-            where: { id: mergedScenes[index].id },
-            data: { orderIndex: index },
-          });
+    const updated = await prisma.$transaction(async (tx) => {
+      await tx.scene.deleteMany({ where: { id: { in: replacedIds } } });
+      await tx.scene.createMany({ data: newScenes });
+
+      // Re-index the merged timeline chronologically so existing and new
+      // section shots remain in a stable playback order.
+      if (scopeMode === "section") {
+        const mergedScenes = await tx.scene.findMany({
+          where: { projectId: id },
+          orderBy: [{ startSec: "asc" }, { endSec: "asc" }],
+        });
+        for (let index = 0; index < mergedScenes.length; index++) {
+          if (mergedScenes[index].orderIndex !== index) {
+            await tx.scene.update({
+              where: { id: mergedScenes[index].id },
+              data: { orderIndex: index },
+            });
+          }
         }
       }
-    }
 
-    const updated = await prisma.project.update({
-      where: { id },
-      data: {
-        status: "storyboarded",
-      },
-      include: {
-        character: true,
-        ...projectCastInclude,
-        scenes: { orderBy: { orderIndex: "asc" } },
-      },
+      return tx.project.update({
+        where: { id },
+        data: {
+          status: "storyboarded",
+        },
+        include: {
+          character: true,
+          ...projectCastInclude,
+          scenes: { orderBy: { orderIndex: "asc" } },
+        },
+      });
     });
 
     res.json({ project: updated });
@@ -2530,6 +2484,7 @@ Return the exact JSON schema requested. Do not add keys, markdown, commentary, o
 
 async function generateSceneWithProjectCast(params: {
   projectId: string;
+  sceneId: string;
   orderIndex: number;
   aspectRatio: string;
   imagePrompt: string;
@@ -2546,9 +2501,8 @@ async function generateSceneWithProjectCast(params: {
   }] : [];
   let ids: string[] = [];
   try { ids = JSON.parse(params.castArtistIds || "[]"); } catch { ids = []; }
-  if (!ids.length && members.length) ids = [members[0].artistId];
   const appearing = ids.map((id) => members.find((entry) => entry.artistId === id)).filter(Boolean) as typeof members;
-  const primary = appearing[0] || members[0];
+  const primary = appearing[0];
   const lockedVisuals = appearing.map((entry) =>
     entry.artist.name + " — " + entry.role + ". Physical identity: " + entry.artist.visualPrompt +
     ". Outfit lock: " + (entry.appearanceNotes || "preserve styling from this artist's reference portrait") +
@@ -2556,6 +2510,7 @@ async function generateSceneWithProjectCast(params: {
   ).join(" GROUP CAST LOCK: ");
   return generateSceneKeyframeWithFlux({
     projectId: params.projectId,
+    sceneId: params.sceneId,
     orderIndex: params.orderIndex,
     aspectRatio: params.aspectRatio,
     imagePrompt: (lockedVisuals ? "GROUP CAST LOCK: " + lockedVisuals + ". " : "") + params.imagePrompt,
@@ -2593,6 +2548,7 @@ app.post("/api/projects/:id/generate-keyframes", async (req: Request, res: Respo
       await prisma.scene.update({ where: { id: scene.id }, data: { status: "generating" } });
       const imagePath = await generateSceneWithProjectCast({
         projectId: project.id,
+        sceneId: scene.id,
         orderIndex: scene.orderIndex,
         aspectRatio: project.aspectRatio,
         imagePrompt: scene.imagePrompt + ". " + getVideoStyle(project.visualStyle).modifiers,
@@ -2770,6 +2726,7 @@ app.post("/api/scenes/:id/generate-image", async (req: Request, res: Response) =
     await prisma.scene.update({ where: { id }, data: { status: "generating" } });
     const imagePath = await generateSceneWithProjectCast({
       projectId: scene.projectId,
+      sceneId: scene.id,
       orderIndex: scene.orderIndex,
       aspectRatio: scene.project.aspectRatio,
       imagePrompt: scene.imagePrompt,
@@ -2828,316 +2785,70 @@ const renderJobs = new Map<string, RenderJob>();
 let startingRender = false;
 
 
-async function runRenderPipeline(
-  projectId: string,
+async function runStoryboardExport(
+  project: { id: string; aspectRatio: string; audioPath: string | null; scenes: Array<{
+    id: string; imagePath: string | null; startSec: number; endSec: number; orderIndex: number; shotType: string;
+  }> },
   job: RenderJob,
-  qualityMode: RenderQualityMode = "turbo"
+  title: string,
+  tagline: string,
 ): Promise<void> {
+  const projectDir = path.join(PROJECTS_DIR, project.id);
+  let exportDir: string | undefined;
   try {
-    const project = await prisma.project.findUnique({
-      where: { id: projectId },
-      include: {
-        character: true,
-        ...projectCastInclude,
-        scenes: { orderBy: { orderIndex: "asc" } },
+    await fs.promises.mkdir(projectDir, { recursive: true });
+    exportDir = await fs.promises.mkdtemp(path.join(projectDir, ".storyboard-"));
+    const song = getLocalKeyframeAbsolutePath(project.audioPath)!;
+    const shots = project.scenes.map((scene) => ({
+      image: getLocalKeyframeAbsolutePath(scene.imagePath)!,
+      startSec: scene.startSec,
+      endSec: scene.endSec,
+    }));
+    await encodeStoryboard({
+      shots, song,
+      width: project.aspectRatio === "9:16" ? 720 : project.aspectRatio === "1:1" ? 1080 : 1280,
+      height: project.aspectRatio === "9:16" ? 1280 : project.aspectRatio === "1:1" ? 1080 : 720,
+      title, tagline, cwd: exportDir,
+      onShot(index, complete) {
+        const scene = project.scenes[index];
+        job.currentSceneIndex = scene.orderIndex;
+        job.currentStep = complete ? "Preparing MP4…" : `Encoding storyboard shot ${index + 1}…`;
+        job.scenes[scene.id].state = complete ? "done" : "rendering";
+        job.scenes[scene.id].label = complete ? "Still ready" : "Encoding still…";
+        if (complete) job.completedScenes += 1;
       },
     });
-    if (!project) {
-      throw new Error("Project not found.");
-    }
-
-    const readyScenes = project.scenes;
-    if (readyScenes.length === 0) {
-      throw new Error("Add at least one storyboard scene before rendering.");
-    }
-    const missingStoryboardImages = await getMissingProjectKeyframes(readyScenes);
-    if (missingStoryboardImages.length) {
-      const missingShots = missingStoryboardImages.map((item) => `Shot ${item.shotNumber}`).join(", ");
-      throw new Error(`Every storyboard scene needs its own generated or uploaded image before video rendering. Missing images: ${missingShots}.`);
-    }
-
-    const { width, height } = getDimensionsForAspectRatio(project.aspectRatio);
-    const fps = 24;
-    const projectDir = path.join(PROJECTS_DIR, project.id);
-    fs.mkdirSync(projectDir, { recursive: true });
-
-    const songAbs = fs.existsSync(path.join(projectDir, "song.mp3"))
-      ? path.join(projectDir, "song.mp3")
-      : project.audioPath
-      ? path.join(PUBLIC_DIR, project.audioPath.replace(/^\/+/, ""))
-      : null;
-
-    let lipSyncAudio = songAbs;
-    if (readyScenes.some((scene) => scene.shotType === "lipsync") && project.vocalStemPath) {
-      await restorePublicAssetFromSupabase(project.vocalStemPath).catch((error) => {
-        console.warn("Could not restore the saved vocal stem:", error);
-      });
-      const vocalStem = getLocalKeyframeAbsolutePath(project.vocalStemPath);
-      if (vocalStem && fs.existsSync(vocalStem)) lipSyncAudio = vocalStem;
-    }
-
-    const orderedClipPaths: Array<string | null> = new Array(readyScenes.length).fill(null);
-    const CONCURRENCY = 1;
-    let nextQueueIdx = 0;
-    const activeShotNumbers = new Set<number>();
-
-    const updateParallelStep = () => {
-      const activeList = Array.from(activeShotNumbers)
-        .sort((a, b) => a - b)
-        .map((n) => `#${n}`)
-        .join(", ");
-      job.currentStep = activeList
-        ? `Rendering shots ${activeList} in parallel (${job.completedScenes}/${readyScenes.length} complete)`
-        : `Processed ${job.completedScenes}/${readyScenes.length} scenes`;
-    };
-
-    const renderSingleScene = async (i: number): Promise<void> => {
-      const s = readyScenes[i];
-      const shotNum = s.orderIndex + 1;
-      const duration = Math.max(1, Number((s.endSec - s.startSec).toFixed(2)) || 4.5);
-      const rawClipAbs = path.join(projectDir, `raw_clip_${s.orderIndex}.mp4`);
-      const finalClipAbs = path.join(projectDir, `clip_${s.orderIndex}.mp4`);
-
-      activeShotNumbers.add(shotNum);
-      job.currentSceneIndex = s.orderIndex;
-      updateParallelStep();
-
-      try {
-        const lipSync = s.shotType === "lipsync";
-        const stylePreset = getVideoStyle(project.visualStyle);
-        const sceneCastIds = (() => {
-          try {
-            const parsed = JSON.parse(String(s.castArtistIds || "[]"));
-            return Array.isArray(parsed) ? parsed.map(String) : [];
-          } catch {
-            return [];
-          }
-        })();
-        const sceneCast = (project.castMembers || [])
-          .filter((entry: any) => sceneCastIds.length === 0 || sceneCastIds.includes(entry.artistId))
-          .map((entry: any) => {
-            const artist = entry.artist;
-            return [
-              artist?.name,
-              entry.role,
-              artist?.visualPrompt,
-              entry.appearanceNotes,
-            ].filter(Boolean).join(" — ");
-          })
-          .filter(Boolean)
-          .join("; ");
-        const prompt = [
-          "Generate one coherent, live-action image-to-video music-video clip. The first supplied image is the approved storyboard keyframe for this exact scene. Animate that image; preserve its subjects, identities, wardrobe, location, composition, lighting, and props. Do not replace it with a newly invented scene.",
-          "The storyboard keyframe is the visual source of truth. Keep the same people and environment from the image while adding only the motion described below.",
-          `PROJECT: ${project.title}.`,
-          `OVERALL STORY CONCEPT — preserve this story and its world: ${project.concept || "Use the lyric-specific scene description as the story direction"}.`,
-          `MUSIC VIDEO FORMAT: ${project.videoType || "narrative"}.`,
-          `THIS EXACT STORYBOARD SCENE — reproduce these subjects, setting, props, and action: ${s.imagePrompt || "Cinematic music video scene"}.`,
-          `LYRIC MEANING AND ACTION TO VISUALIZE: ${s.lyricSegment ? `"${s.lyricSegment}"` : "Instrumental passage"}.`,
-          sceneCast ? `ONLY VISIBLE ARTISTS ALLOWED: ${sceneCast}. Do not add other people, couples, dancers, or background performers unless explicitly named in this scene.` : "Do not introduce any additional lead characters or couples; show only subjects explicitly described in this scene.",
-          "The supplied opening keyframe is the exact storyboard frame to animate.",
-          `SHOT CATEGORY: ${String(s.shotType || "broll").toUpperCase()}.`,
-          `CAMERA AND SUBJECT MOVEMENT: ${s.motionPrompt || "Purposeful cinematic camera movement"}.`,
-          `VISUAL STYLE: ${stylePreset.name}. ${stylePreset.modifiers}.`,
-          "Preserve the race, skin tone, gender presentation, face, hairstyle, and outfit of the people in the approved opening frame.",
-          "Show only the exact scene described. Do not invent a different plot, change the relationship or gender of characters, add unrelated people, montage random locations, or display captions, lyrics, logos, or written text.",
-          "Create visible motion throughout the clip; this is a moving video scene, not a still photograph.",
-        ].filter(Boolean).join("\n");
-        const ratioArg: "9:16" | "1:1" | "16:9" =
-          project.aspectRatio === "9:16" ? "9:16" : project.aspectRatio === "1:1" ? "1:1" : "16:9";
-        job.scenes[s.id] = {
-          orderIndex: s.orderIndex,
-          shotType: s.shotType,
-          state: "rendering",
-          label: lipSync ? "Preparing LTX lip-sync…" : "Preparing Agnes image-to-video…",
-        };
-        const report = (label: string) => {
-          job.currentStep = `Clip ${shotNum}: ${label}`;
-          job.scenes[s.id].label = label;
-        };
-        if (lipSync) {
-          const keyframe = getLocalKeyframeAbsolutePath(s.imagePath);
-          if (!keyframe || !lipSyncAudio) throw new Error(`Shot ${shotNum} needs a storyboard image and project audio for lip-sync.`);
-          const wavPath = path.join(projectDir, `lip-sync-${s.orderIndex}.wav`);
-          try {
-            report("Preparing the matching vocal segment…");
-            await execFileAsync("ffmpeg", [
-              "-y", "-ss", String(s.startSec), "-i", lipSyncAudio, "-t", String(s.endSec - s.startSec),
-              "-vn", "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le", wavPath,
-            ], { timeout: 30_000 });
-            await runLtxA2VidWithModal(keyframe, wavPath,
-              `${prompt} The performer sings or raps in time with the supplied vocals. Keep their mouth visible.`,
-              ratioArg, rawClipAbs, shotNum, s, report);
-          } finally {
-            await fs.promises.rm(wavPath, { force: true });
-          }
-        } else {
-          const storyboardImage = await getStoryboardImageReference(s.imagePath, shotNum);
-          await generateVideoWithAgnes(prompt, ratioArg, duration, storyboardImage.url, rawClipAbs, s, storyboardImage.version, report);
-        }
-
-        // Trim/scale downloaded clip to exact (endSec - startSec) at 24fps (1920x1080 or 1080x1920)
-        job.scenes[s.id] = {
-          orderIndex: s.orderIndex,
-          shotType: s.shotType,
-          state: "rendering",
-          label: `Scaling & trimming to ${duration}s @ 24fps...`,
-        };
-
-        await execFileAsync("ffmpeg", [
-          "-y",
-          "-i",
-          rawClipAbs,
-          "-vf",
-          `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},fps=${fps},format=yuv420p${lipSync ? ",tpad=stop_mode=clone:stop_duration=1" : ""}`,
-          "-t",
-          String(duration),
-          "-c:v",
-          "libx264",
-          "-preset",
-          "veryfast",
-          "-pix_fmt",
-          "yuv420p",
-          "-an",
-          finalClipAbs,
-        ]);
-
-        if (fs.existsSync(rawClipAbs)) fs.unlinkSync(rawClipAbs);
-
-        orderedClipPaths[i] = finalClipAbs;
-        await mirrorPublicAssetToSupabase(`/projects/${project.id}/clip_${s.orderIndex}.mp4`);
-        await prisma.scene.update({
-          where: { id: s.id },
-          data: {
-            videoPath: `/projects/${project.id}/clip_${s.orderIndex}.mp4`,
-            status: "rendered",
-          },
-        });
-
-        job.completedScenes += 1;
-        job.scenes[s.id] = {
-          orderIndex: s.orderIndex,
-          shotType: s.shotType,
-          state: "done",
-          label: `Clip ready (${duration}s)`,
-        };
-      } catch (sceneErr) {
-        const msg = sceneErr instanceof Error ? sceneErr.message : "Scene render failed";
-        job.scenes[s.id] = {
-          orderIndex: s.orderIndex,
-          shotType: s.shotType,
-          state: "error",
-          label: msg,
-        };
-        throw sceneErr;
-      } finally {
-        activeShotNumbers.delete(shotNum);
-        updateParallelStep();
-      }
-    };
-
-    const workers = Array.from({ length: CONCURRENCY }, async (_, workerIndex) => {
-      if (workerIndex > 0) await sleep(workerIndex * 250);
-      while (true) {
-        const idx = nextQueueIdx;
-        nextQueueIdx += 1;
-        if (idx >= readyScenes.length) break;
-        await renderSingleScene(idx);
-        await sleep(250);
-      }
-    });
-
-    await Promise.all(workers);
-
-    const finalClipPaths = orderedClipPaths.filter((p): p is string => Boolean(p));
-    if (finalClipPaths.length === 0) {
-      throw new Error("No valid scene clips were produced.");
-    }
-
     job.currentSceneIndex = null;
-    job.currentStep = "Concatenating all clips & muxing song.mp3 into final.mp4...";
-
-    const concatFileAbs = path.join(projectDir, "concat.txt");
-    fs.writeFileSync(
-      concatFileAbs,
-      finalClipPaths.map((p) => `file '${p.replace(/'/g, "'\\''")}'`).join("\n")
-    );
-
-    const finalOutAbs = path.join(projectDir, "final.mp4");
-    const hasSong = Boolean(songAbs && fs.existsSync(songAbs));
-    const timelineStartSec = Math.max(0, Number(readyScenes[0]?.startSec) || 0);
-
-    if (hasSong && songAbs) {
-      await execFileAsync("ffmpeg", [
-        "-y",
-        "-f",
-        "concat",
-        "-safe",
-        "0",
-        "-i",
-        concatFileAbs,
-        ...(timelineStartSec > 0 ? ["-ss", String(timelineStartSec)] : []),
-        "-i",
-        songAbs,
-        "-map",
-        "0:v:0",
-        "-map",
-        "1:a:0",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "veryfast",
-        "-pix_fmt",
-        "yuv420p",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "192k",
-        "-shortest",
-        "-movflags",
-        "+faststart",
-        finalOutAbs,
-      ]);
-    } else {
-      await execFileAsync("ffmpeg", [
-        "-y",
-        "-f",
-        "concat",
-        "-safe",
-        "0",
-        "-i",
-        concatFileAbs,
-        "-c:v",
-        "libx264",
-        "-preset",
-        "veryfast",
-        "-pix_fmt",
-        "yuv420p",
-        "-movflags",
-        "+faststart",
-        finalOutAbs,
-      ]);
-    }
-
-    await mirrorPublicAssetToSupabase(`/projects/${project.id}/final.mp4`);
-    await prisma.$transaction([prisma.project.update({
+    job.currentStep = "Saving the MP4…";
+    const filename = `storyboard-${crypto.randomUUID()}.mp4`;
+    const publishedPath = `/projects/${project.id}/${filename}`;
+    await fs.promises.rename(path.join(exportDir, "storyboard.mp4"), path.join(projectDir, filename));
+    await mirrorPublicAssetToSupabase(publishedPath);
+    const previous = await prisma.project.findUnique({ where: { id: project.id }, select: { finalVideoPath: true } });
+    await prisma.project.update({
       where: { id: project.id },
-      data: {
-        finalVideoPath: `/projects/${project.id}/final.mp4`,
-        status: "rendered",
-      },
-    }), prisma.scene.updateMany({
-      where: { projectId: project.id },
-      data: { agnesVideoId: null, agnesInputHash: null, ltxCallId: null, ltxInputHash: null },
-    })]);
-
+      data: { finalVideoPath: publishedPath, status: "rendered" },
+    });
+    const oldPath = previous?.finalVideoPath;
+    if (oldPath?.startsWith(`/projects/${project.id}/storyboard-`)) {
+      await deleteNocturneStorageObjects([oldPath]).then(() => deletePublicAsset(oldPath))
+        .catch((error) => console.warn("Could not remove previous storyboard export:", error));
+    }
     job.status = "completed";
-    job.currentStep = "Final music video rendered!";
-  } catch (err) {
-    console.error("Render pipeline failed:", err);
+    job.currentStep = "Storyboard MP4 ready";
+  } catch (error) {
+    console.error("Storyboard export failed:", error);
+    const current = project.scenes.find((scene) => scene.orderIndex === job.currentSceneIndex);
+    job.error = current ? `Could not encode Shot ${current.orderIndex + 1}. Check its image and try again.`
+      : "Could not save the storyboard MP4. Check the song file and try again.";
+    if (current) {
+      job.scenes[current.id].state = "error";
+      job.scenes[current.id].label = job.error;
+    }
     job.status = "failed";
-    job.error = err instanceof Error ? err.message : "Music video render failed.";
-    job.currentStep = "Render failed";
+    job.currentStep = "Storyboard export failed";
+  } finally {
+    if (exportDir) await fs.promises.rm(exportDir, { recursive: true, force: true }).catch(console.warn);
   }
 }
 
@@ -3201,28 +2912,22 @@ app.post("/api/projects/:id/render", async (req: Request, res: Response) => {
     }
 
     const readyScenes = project.scenes;
-    if (project.audioPath) await restorePublicAssetFromSupabase(project.audioPath);
-    const lipSyncScenes = readyScenes.filter((scene) => scene.shotType === "lipsync");
-    if (lipSyncScenes.length) {
-      if (!getModalLipsyncConfig() || !project.audioPath) {
-        res.status(400).json({ error: !getModalLipsyncConfig()
-          ? "Lip-sync shots require MODAL_LTX_A2V_URL and MODAL_LTX_A2V_API_TOKEN in Render."
-          : "Upload the project song before rendering lip-sync shots." });
-        return;
-      }
-      const invalidTiming = lipSyncScenes.filter((scene) => {
-        const duration = scene.endSec - scene.startSec;
-        return !Number.isFinite(duration) || scene.startSec < 0 || duration < 1 || duration > 12;
-      });
-      if (invalidTiming.length) {
-        res.status(400).json({ error: `Lip-sync shots must be 1–12 seconds long. Check shots ${invalidTiming.map((scene) => scene.orderIndex + 1).join(", ")}.` });
-        return;
-      }
-    }
-    if (lipSyncScenes.length < readyScenes.length && !getAgnesVideoConfig()) {
-      res.status(400).json({ error: "Storyboard B-roll requires AGNES_API_KEY in Render." });
+    if (!getLocalKeyframeAbsolutePath(project.audioPath) || !(await restorePublicAssetFromSupabase(project.audioPath))) {
+      res.status(400).json({ error: "Upload the original project song before exporting." });
       return;
     }
+    const firstStart = readyScenes[0].startSec;
+    const frame = (seconds: number) => Math.round((seconds - firstStart) * 30);
+    const invalidShot = readyScenes.find((scene, index) =>
+      !Number.isFinite(scene.startSec) || !Number.isFinite(scene.endSec) ||
+      scene.startSec < 0 || frame(scene.endSec) <= frame(scene.startSec) ||
+      (index > 0 && frame(scene.startSec) <= frame(readyScenes[index - 1].startSec)));
+    if (invalidShot) {
+      res.status(400).json({ error: `Check the timing for Shot ${invalidShot.orderIndex + 1}. Shots must start in order and last at least one frame.` });
+      return;
+    }
+    const title = String(req.body?.title || "").replace(/[\r\n\0]/g, " ").trim().slice(0, 64);
+    const tagline = String(req.body?.tagline || "").replace(/[\r\n\0]/g, " ").trim().slice(0, 96);
     const missingStoryboardImages = await getMissingProjectKeyframes(readyScenes);
     if (missingStoryboardImages.length) {
       const missingShots = missingStoryboardImages.map((item) => `Shot ${item.shotNumber}`).join(", ");
@@ -3240,20 +2945,13 @@ app.post("/api/projects/:id/render", async (req: Request, res: Response) => {
       };
     }
 
-    const requestedMode = req.body?.qualityMode;
-    const qualityMode: RenderQualityMode =
-      requestedMode === "budget" || requestedMode === "master" || requestedMode === "turbo"
-        ? requestedMode
-        : "turbo";
-
     const job: RenderJob = {
       projectId: id,
       status: "running",
-      qualityMode,
       totalScenes: readyScenes.length,
       completedScenes: 0,
       currentSceneIndex: readyScenes[0].orderIndex,
-      currentStep: `Starting storyboard image-to-video render for ${readyScenes.length} scenes, one clip at a time…`,
+      currentStep: "Preparing storyboard MP4…",
       scenes: sceneMap,
       error: null,
       startedAt: Date.now(),
@@ -3262,7 +2960,7 @@ app.post("/api/projects/:id/render", async (req: Request, res: Response) => {
     renderJobs.set(id, job);
 
     // Fire background render without blocking HTTP response
-    void runRenderPipeline(id, job, qualityMode);
+    void runStoryboardExport(project, job, title, tagline);
 
     res.status(202).json({ job });
   } catch (err) {
