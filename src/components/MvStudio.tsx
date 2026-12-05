@@ -2747,23 +2747,23 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
                   )}
                 </p>
                 <p className="text-xs text-zinc-500 mt-2">
-                  The original uploaded song is added to the final MP4. Agnes uses each approved storyboard image as the opening frame of its clip. Generated mouth movements are not synchronized to the imported vocals.
+                  LTX uses the approved image and matching vocal segment for lip-sync shots. Agnes animates approved images for B-roll. The original song plays in the final MP4.
                 </p>
               </div>
-              <span className="text-xs text-zinc-400 font-mono shrink-0">Agnes Video 2.5 Flash · 720p image-to-video</span>
+              <span className="text-xs text-zinc-400 font-mono shrink-0">Agnes B-roll · LTX lip-sync</span>
             </div>
 
             <div className="space-y-2">
               <span className="block text-xs font-medium text-zinc-300">
-                Choose Video Engine
+                Render engines
               </span>
               <div className="grid grid-cols-1 gap-2.5">
                 {(
                   [
                     {
                       id: "turbo",
-                      title: "Agnes Video 2.5 Flash",
-                      meta: "Storyboard image-to-video + Artist Locker identity references · 720p",
+                      title: "Agnes Video 2.5 Flash + LTX A2Vid",
+                      meta: "Storyboard image-to-video and audio-driven lip-sync",
                     },
                   ] as const
                 ).map((preset) => {
