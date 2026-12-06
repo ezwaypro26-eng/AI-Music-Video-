@@ -2743,7 +2743,7 @@ className="absolute inset-0 h-full w-full object-cover transition-transform dura
                   )}
                 </p>
                 <p className="text-xs text-zinc-500 mt-2">
-                  Your original song plays continuously while the stills cut at the storyboard timestamps.
+                  The Full HD MP4 pairs your original song with subtle camera moves and cuts at your saved shot times.
                 </p>
               </div>
             </div>

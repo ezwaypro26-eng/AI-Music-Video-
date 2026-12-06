@@ -803,7 +803,7 @@ async function generateSceneKeyframeWithFlux(params: {
   characterRefPath?: string | null;
 }): Promise<string> {
   const description = params.imagePrompt.trim() || params.lyricSegment.trim() || "Atmospheric music video scene";
-  const baseDesc = `${description} Compose one readable frame with a distinct focal subject, motivated light, and clear depth. Preserve the requested visual style. No lettering, captions, logos, or watermarks.`;
+  const baseDesc = `${description} Compose one readable frame with a distinct focal subject, motivated light, and clear depth. Preserve the requested visual style. Preserve any existing insignia on reference wardrobe. Do not add typography, captions, branding, or watermarks.`;
 
   if (params.characterRefPath) {
     const identityLine = params.characterName
@@ -2316,7 +2316,7 @@ Never repeat the same shot scale, composition, setting, lighting setup, or centr
 
 STILL-FRAME STORYTELLING
 Build an opening that establishes the situation, a progression of visible choices or consequences, and a closing image that pays off an earlier detail. Use a recurring prop, color, or location to connect the sequence. Each frame has one clear focal subject and one readable action. Write all shots as broll in the schema, including stills of the artist performing. Alternate artist portraits with meaningful environmental details where the story calls for them. Tracking is a framing label for a lateral composition with depth, captured as one decisive still.
-Carry wardrobe, geography, time of day, and palette across adjacent shots until the story motivates a change. Each imagePrompt describes the actual composition, artist identity, lyric-specific gesture or object, lighting source, and foreground/background. Keep key faces and action within the requested aspect ratio. Leave the bottom third of the opening frame clear for optional title text. No generated typography, subtitles, logos, or watermarks. Keep motionPrompt as an optional production note.
+Carry wardrobe, geography, time of day, and palette across adjacent shots until the story motivates a change. Each imagePrompt describes the actual composition, artist identity, lyric-specific gesture or object, lighting source, and foreground/background. Keep key faces and action within the requested aspect ratio. Leave the bottom third of the opening frame clear for optional title text. Preserve insignia that are already part of the selected artist wardrobe. Do not add typography, subtitles, branding, or watermarks. Keep motionPrompt as an optional production note.
 
 MULTI-ARTIST CAST LOCK — ABSOLUTE:
 Use only the supplied cast profiles. For every shot, return castArtistIds containing the exact artistId values for every cast member visibly appearing in that shot. Assign Lead Vocalist to main verses and choruses; Featured Artist to their feature/rap verse; Backup Vocalists to group/wide stage shots or backing-vocal moments; Co-Star / Love Interest only where lyrics and story call for them. A shot may include multiple IDs. Never invent, merge, swap, or duplicate identities. Every imagePrompt MUST name each appearing artist exactly, state their assigned role, physical description, and exact outfit lock. Preserve each artist's distinct face, hair, body, and wardrobe in every shot. If no artist should appear, return an empty castArtistIds array and describe a non-performer visual.
@@ -2608,6 +2608,7 @@ app.post("/api/projects/:id/scenes", async (req: Request, res: Response) => {
         startSec,
         endSec,
         lyricSegment: String(req.body?.lyricSegment || ""),
+        castArtistIds: JSON.stringify(project.character ? [project.character.id] : []),
         shotType: String(req.body?.shotType || SHOT_ROTATION[nextIndex % SHOT_ROTATION.length]),
         imagePrompt: String(req.body?.imagePrompt || `${artistPrefix}, ${project.concept || "cinematic stage atmosphere"}`),
         motionPrompt: String(req.body?.motionPrompt || MOTION_ROTATION[nextIndex % MOTION_ROTATION.length]),
@@ -2729,7 +2730,7 @@ app.post("/api/scenes/:id/generate-image", async (req: Request, res: Response) =
       sceneId: scene.id,
       orderIndex: scene.orderIndex,
       aspectRatio: scene.project.aspectRatio,
-      imagePrompt: scene.imagePrompt,
+      imagePrompt: scene.imagePrompt + ". " + getVideoStyle(scene.project.visualStyle).modifiers,
       lyricSegment: scene.lyricSegment,
       castMembers: scene.project.castMembers || [],
       castArtistIds: scene.castArtistIds || "[]",
@@ -2806,8 +2807,8 @@ async function runStoryboardExport(
     }));
     await encodeStoryboard({
       shots, song,
-      width: project.aspectRatio === "9:16" ? 720 : project.aspectRatio === "1:1" ? 1080 : 1280,
-      height: project.aspectRatio === "9:16" ? 1280 : project.aspectRatio === "1:1" ? 1080 : 720,
+      width: project.aspectRatio === "9:16" || project.aspectRatio === "1:1" ? 1080 : 1920,
+      height: project.aspectRatio === "9:16" ? 1920 : 1080,
       title, tagline, cwd: exportDir,
       onShot(index, complete) {
         const scene = project.scenes[index];
