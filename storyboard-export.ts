@@ -28,9 +28,15 @@ export async function encodeStoryboard(options: {
     onShot(index, false);
     const frames = boundary(shots[index + 1]?.startSec ?? shot.endSec) - boundary(shot.startSec);
     // Cut at the next shot's song timestamp. Hold the previous image through gaps.
+    // Oversample before the move to reduce visible one-pixel steps on slow pushes.
+    const progress = `on/${Math.max(1, frames - 1)}`;
+    const move = index % 2 === 0 ? progress : `1-${progress}`;
     const filters = [
       `scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2`,
-      `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:black`, "setsar=1", "format=yuv420p",
+      `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:black`,
+      "scale=iw*2:ih*2",
+      `zoompan=z='1+0.045*(${move})':x='(iw-iw/zoom)/2':y='(ih-ih/zoom)/2':d=${frames}:s=${width}x${height}:fps=${fps}`,
+      "setsar=1", "format=yuv420p",
     ];
     if (index === 0 && (title || tagline)) {
       filters.push("drawbox=x=0:y=ih*0.70:w=iw:h=ih*0.30:color=black@0.66:t=fill");
@@ -38,7 +44,7 @@ export async function encodeStoryboard(options: {
       if (tagline) filters.push(`drawtext=textfile=tagline.txt:expansion=none:fontcolor=white:fontsize=${Math.floor(Math.min(height * 0.033, width * 0.88 / tagline.length))}:x=(w-tw)/2:y=h*0.85`);
     }
     const clip = `shot-${index}.mp4`;
-    await ffmpeg(["-loop", "1", "-framerate", String(fps), "-i", shot.image,
+    await ffmpeg(["-i", shot.image, "-filter_threads", "1",
       "-vf", filters.join(","), "-frames:v", String(frames), "-an", "-c:v", "libx264",
       "-threads", "2", "-preset", "veryfast", "-crf", "19", clip]);
     clips.push(`file '${clip}'`);
@@ -48,5 +54,5 @@ export async function encodeStoryboard(options: {
   await writeFile(`${cwd}/shots.txt`, clips.join("\n") + "\n");
   await ffmpeg(["-f", "concat", "-safe", "1", "-i", "shots.txt", "-ss", String(start), "-i", song,
     "-map", "0:v", "-map", "1:a", "-t", String(duration), "-c:v", "copy", "-af", "apad",
-    "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "storyboard.mp4"]);
+    "-c:a", "aac", "-b:a", "320k", "-movflags", "+faststart", "storyboard.mp4"]);
 }
